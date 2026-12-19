@@ -24,7 +24,10 @@ Running it:
 What it demonstrates, beyond verifying correctness, is a complete worked
 example of every consumer scenario the package supports — method calls and
 replies, error replies, method handlers, signal subscription and delivery,
-variant round-trips and each transport. AGENT-README.txt links the
+variant round-trips and each transport. The files directly in the project
+folder are written against the current API; the files under `Legacy/`
+exercise the `[Obsolete]` legacy API the way older code uses it, and are the
+place to look when maintaining code written that way. AGENT-README.txt links the
 individual files under "WORKING EXAMPLES ON GITHUB"; they are the best place
 to look for usage patterns that the documentation summarises.
 
@@ -37,9 +40,8 @@ Some tests need resources that only exist on a Linux host, and they SKIP
 
   - `dbus-daemon` must be installed for the transport tests and for most of
     the signal-owner tests. On a Debian-based system: `apt install dbus`.
-  - `libc` is needed for the Unix file-descriptor tests
-    (ReaderTests.ReadHandle, ReaderTests.ReadHandleRaw,
-    VariantValueTests.UnixFd).
+  - `libc` is needed for the Unix file-descriptor tests (the handle-reading
+    tests in ReaderTests, VariantValueTests and their Legacy/ copies).
   - The TCP transport case skips itself at run time under SELinux
     enforcement, because the daemon cannot obtain the peer's security
     context over TCP and closes the connection.
@@ -65,7 +67,8 @@ the pieces you would copy when writing new tests:
       `IsSELinux`.
 
   PairedConnection.cs
-      `PairedConnection.CreatePair()` returns two `Connection` objects wired
+      `PairedConnection.CreatePair()` returns two `DBusConnection` objects
+      (two legacy `Connection` objects in Legacy/PairedConnection.cs) wired
       to each other through an in-memory `IMessageStream` pair, with no
       daemon, no sockets and no bus. This is how most of the connection,
       method-handler and signal tests run: fast, deterministic, and available

@@ -14,10 +14,14 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
 static class ProtocolConstants
 {
     public const int MaxSignatureLength = 256;
+    public const uint MaxArrayLength = 64 * 1024 * 1024;
+    public const uint MaxMessageLength = 128 * 1024 * 1024;
     public const int MaxMessageFileDescriptors = 16;
+    public const int MaxVariantRecursionDepth = 64;
     public const int MaxAuthLineLength = 512;
     public const int StructAlignment = 8;
     public const int UInt32Alignment = 4;
@@ -46,7 +50,7 @@ static class ProtocolConstants
             case DBusType.Double: return 8;
             case DBusType.String: return 4;
             case DBusType.ObjectPath: return 4;
-            case DBusType.Signature: return 4;
+            case DBusType.Signature: return 1;
             case DBusType.Array: return 4;
             case DBusType.Struct: return StructAlignment;
             case DBusType.Variant: return 1;

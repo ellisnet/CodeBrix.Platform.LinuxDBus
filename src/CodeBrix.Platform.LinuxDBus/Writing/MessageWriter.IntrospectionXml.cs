@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
 public ref partial struct MessageWriter
 {
     private ReadOnlySpan<byte> IntrospectionHeader =>
@@ -40,7 +41,11 @@ public ref partial struct MessageWriter
 
         """u8;
 
-    /// <summary>Write Introspection Xml.</summary>
+    /// <summary>
+    /// Writes D-Bus introspection XML for the specified interfaces and child node names.
+    /// </summary>
+    /// <param name="interfaceXmls">The interface XML fragments to include.</param>
+    /// <param name="childNames">The names of child nodes.</param>
     public void WriteIntrospectionXml(scoped ReadOnlySpan<ReadOnlyMemory<byte>> interfaceXmls, IEnumerable<string> childNames)
         => WriteIntrospectionXml(interfaceXmls, baseInterfaceXmls: default, childNames: default,
             childNamesEnumerable: childNames ?? throw new ArgumentNullException(nameof(childNames)));
@@ -70,7 +75,7 @@ public ref partial struct MessageWriter
         foreach (var childName in childNames)
         {
             bytesWritten += WriteRaw(NodeNameStart);
-            bytesWritten += WriteRaw(childName);
+            bytesWritten += WriteRaw(childName.AsSpan());
             bytesWritten += WriteRaw(NodeNameEnd);
         }
         if (childNamesEnumerable is not null)
@@ -78,7 +83,7 @@ public ref partial struct MessageWriter
             foreach (var childName in childNamesEnumerable)
             {
                 bytesWritten += WriteRaw(NodeNameStart);
-                bytesWritten += WriteRaw(childName);
+                bytesWritten += WriteRaw(childName.AsSpan());
                 bytesWritten += WriteRaw(NodeNameEnd);
             }
         }

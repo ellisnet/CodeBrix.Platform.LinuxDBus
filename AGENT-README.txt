@@ -21,11 +21,27 @@ targeting .NET 10 or later. It speaks the D-Bus wire protocol directly:
   - generates D-Bus introspection XML for the object paths you registered.
 
 It is a fully-managed port of the upstream Tmds.DBus.Protocol library by
-Tom Deseyn and contributors, re-targeted to .NET 10 and renamed. The public API shape is preserved; only the namespace changes, from
+Tom Deseyn and contributors, re-targeted to .NET 10 and renamed. The public
+API shape is preserved; only the namespace changes, from
 `Tmds.DBus.Protocol` to `CodeBrix.Platform.LinuxDBus`. DO NOT write
 `using Tmds.DBus.Protocol;` in code that consumes this package, and do not
 add the upstream package alongside it — the two assemblies define the same
 type names and will collide.
+
+The package carries BOTH generations of the upstream API:
+
+  - the CURRENT API — `DBusConnection`, `DBusAddress`,
+    `DBusConnectionOptions`, `IPathMethodHandler`, `Notification` /
+    `Notification<T>` observers, `NameOwnerWatcher`, `DBusService` /
+    `DBusObject` and the `DBus...Exception` hierarchy. WRITE NEW CODE
+    AGAINST THIS API.
+  - the LEGACY API of the older upstream releases — `Connection`, `Address`,
+    `ConnectionOptions` / `ClientConnectionOptions`, `IMethodHandler`,
+    `Variant`, the `(Exception, T, object, object)` callback overloads,
+    `DBusException`, `ConnectException`, `DisconnectedException`,
+    `ProtocolException` and `ActionException`. All of it is `[Obsolete]`
+    and all of it still works, so code written against the older API keeps
+    compiling and running unchanged. See CURRENT API AND LEGACY API below.
 
 This is a PROTOCOL library, not a client framework. There is no source
 generator, no `[DBusInterface]` attribute, no generated proxy classes. You
@@ -55,7 +71,7 @@ Requirements and limits:
   - .NET 10 or later. There is no netstandard or .NET 8 target.
   - Linux at run time. The library talks to a D-Bus daemon over Unix domain
     sockets (or TCP), and Unix file-descriptor passing uses `libc`.
-    `Address.Session` also probes X11 (`libX11`) when
+    `DBusAddress.Session` also probes X11 (`libX11`) when
     `DBUS_SESSION_BUS_ADDRESS` is not set.
   - A running D-Bus daemon. Nothing in this package starts one for you.
   - `AllowUnsafeBlocks` is NOT required in your project; the unsafe code is
@@ -83,6 +99,71 @@ Types you will also need from the BCL in typical code:
     using System.Runtime.InteropServices;    // SafeHandle (for Unix fds)
 
 
+CURRENT API AND LEGACY API
+==========================
+
+Use the left-hand column in new code. The right-hand column is the legacy
+equivalent: `[Obsolete]` (so it raises CS0618), still fully supported, and
+the only thing older code needs.
+
+    CURRENT                               LEGACY ([Obsolete])
+    ------------------------------------  ----------------------------------
+    DBusConnection                        Connection (wraps a DBusConnection)
+    DBusAddress.Session / .System         Address.Session / .System
+    DBusConnectionOptions                 ClientConnectionOptions
+    IPathMethodHandler                    IMethodHandler
+    AddMatchAsync / WatchSignalAsync /    the same methods with an
+      WatchPropertiesChangedAsync with      Action<Exception, T, object,
+      Action<Notification<T>> or            object> or Action<Exception, T>
+      Func<Notification<T>, ValueTask>      handler
+    ObserverFlags.EmitOnConnectionClosed  ObserverFlags.EmitOnConnectionDispose
+    EmitOnConnectionClosed |              ObserverFlags.EmitOnDispose
+      EmitOnObserverDispose
+    ObserverHandler.IsDisposed(...)       ActionException.IsDisposed(...)
+    DBusErrorReplyException               DBusException
+    DBusConnectFailedException            ConnectException
+    DBusConnectionClosedException         DisconnectedException
+    DBusUnexpectedValueException          ProtocolException
+    VariantValue                          Variant / VariantExtensions
+    Notification.CompletionReason         Notification.Exception
+
+Moving between the two:
+
+  - `dbusConnection.AsConnection()` returns the legacy `Connection` that
+    wraps a `DBusConnection`, and a `DBusConnection` converts implicitly to
+    `Connection`, so `Connection c = context.Connection;` still compiles.
+  - `MethodContext.Connection` returns `DBusConnection`. (`MethodContext
+    .DBusConnection` is the same object, kept for older code.)
+  - `VariantValue.GetObjectPath()` returns an `ObjectPath`, which converts
+    implicitly to `string`; `GetObjectPathAsString()` returns the string
+    directly.
+
+Where the two generations behave differently, each keeps its own
+behaviour:
+
+  - THE LIBRARY THROWS THE LEGACY EXCEPTION TYPES, which derive from the
+    current ones: an error reply throws `DBusException` (a
+    `DBusErrorReplyException`), a closed connection `DisconnectedException`
+    (a `DBusConnectionClosedException`), a failed connect `ConnectException`
+    (a `DBusConnectFailedException`). Catch the current base type in new
+    code — `catch (DBusErrorReplyException)` matches. Test for the base type
+    too (`Assert.ThrowsAny<...>`, `is`), not for an exact type.
+  - LEGACY CALLBACKS ARE ALWAYS TOLD ABOUT CONNECTION FAILURES. A
+    `Notification` observer is told about a connection failure only when
+    it opts in with `ObserverFlags.EmitOnConnectionFailed` (the same for
+    `EmitOnReaderFailed` and `EmitOnOwnerChanged`). A legacy
+    `(Exception, T, ...)` callback is always told, as it was before those
+    flags existed.
+  - LEGACY METHOD HANDLERS GET A DEFAULT INTROSPECTION REPLY. When an
+    `IMethodHandler` returns without answering an `Introspect` call, the
+    library sends the default introspection XML. An `IPathMethodHandler`
+    must answer it itself (`context.ReplyIntrospectXml(...)`), or the caller
+    gets `UnknownMethod`.
+
+Reading past the end of a message body throws `DBusReadException` (older
+upstream releases surfaced an `IndexOutOfRangeException` there).
+
+
 SECURITY-RELEVANT BEHAVIOUR YOU CAN RELY ON
 ===========================================
 
@@ -107,23 +188,142 @@ them:
      need to pass more handles than the cap allows, split the work across
      several messages.
 
-  3. EXCEPTIONS FROM YOUR CALLBACKS DO NOT CRASH THE PROCESS — THEY KILL THE
-     CONNECTION. A throw inside your `MessageValueReader<T>` or inside your
-     signal handler is caught, the connection is disconnected with that
-     exception as the reason, and your handler is then invoked once more
-     with a `DisconnectedException` whose `InnerException` is what you
-     threw. The same is true of a throw out of `IMethodHandler
-     .HandleMethodAsync`. Catch your own exceptions inside callbacks unless
-     tearing down the connection is what you want.
+  3. EXCEPTIONS FROM YOUR CALLBACKS DO NOT CRASH THE PROCESS. A throw
+     inside your `MessageValueReader<T>` or inside your signal handler is
+     caught, and by default the connection is disconnected with that
+     exception as the reason. A `Notification` observer is told when it set
+     `ObserverFlags.EmitOnConnectionFailed`; a legacy `(Exception, T, ...)`
+     callback is always told, with a `DisconnectedException` whose
+     `InnerException` is what you threw. With
+     `ObserverFlags.EmitOnReaderFailed` a reader exception instead completes
+     just that observer with a `DBusReadException` and leaves the connection
+     up. `DBusConnectionOptions.OnException` sees every such exception first
+     and can keep the connection alive (`ExceptionContext
+     .DisconnectConnection = false`). An exception that escapes a method
+     handler (either kind) also disconnects by default; an
+     `IPathMethodHandler` can instead report it with
+     `context.HandleException(ex)`, which by default keeps the connection up,
+     and then reply with an error. Catch your own exceptions inside callbacks
+     unless tearing down the connection is what you want.
 
 
 CORE API REFERENCE
 ==================
 
-CONNECTION — THE MAIN ENTRY POINT
----------------------------------
-`Connection` owns the transport, the read/write pipeline and the
+DBUSCONNECTION — THE MAIN ENTRY POINT
+-------------------------------------
+`DBusConnection` owns the transport, the read/write pipeline and the
 method-dispatch table.
+
+    public sealed partial class DBusConnection : IDisposable
+
+It implements `IDisposable`, NOT `IAsyncDisposable`. Use `using var` /
+`connection.Dispose()`.
+
+Construction and shared connections:
+
+    public DBusConnection(string address)
+    public DBusConnection(DBusConnectionOptions connectionOptions)
+
+    public static DBusConnection System  { get; }   // shared, AutoConnect
+    public static DBusConnection Session { get; }   // shared, AutoConnect
+
+    var connection = new DBusConnection(DBusAddress.Session);
+    var connection = new DBusConnection("unix:path=/run/user/1000/bus");
+    var connection = new DBusConnection(new DBusConnectionOptions(address)
+    {
+        AutoConnect = true,
+        OnException = context => { /* see CONNECTION OPTIONS */ },
+    });
+
+Lifetime, calls, sending and message creation work exactly as on the legacy
+`Connection` described next: `ConnectAsync()` (no CancellationToken),
+`Dispose()`, `DisconnectedAsync()`, `UniqueName`, `CallMethodAsync(...)`,
+`TrySendMessage(...)`, `GetMessageWriter()`, `ListServicesAsync()`,
+`ListActivatableServicesAsync()`, `BecomeMonitorAsync(...)` and the static
+`MonitorBusAsync(...)`. Connect failures throw `ConnectException` (a
+`DBusConnectFailedException`); calls on a closed connection throw
+`DisconnectedException` (a `DBusConnectionClosedException`).
+
+Subscribing — each method has an `Action<...>` and a `Func<..., ValueTask>`
+handler form, and a form taking an explicit `SynchronizationContext`:
+
+    public ValueTask<IDisposable> AddMatchAsync<T>(
+        MatchRule rule, MessageValueReader<T> reader,
+        Action<Notification<T>> handler,
+        bool emitOnCapturedContext = true,
+        ObserverFlags flags = ObserverFlags.None, object state = null)
+
+    public ValueTask<IDisposable> AddMatchAsync(        // no body reader
+        MatchRule rule, Action<Notification> handler,
+        bool emitOnCapturedContext = true,
+        ObserverFlags flags = ObserverFlags.None, object state = null)
+
+    public ValueTask<IDisposable> WatchSignalAsync<T>(
+        string sender, string path, string @interface, string signal,
+        MessageValueReader<T> reader, Action<Notification<T>> handler,
+        ObserverFlags flags, bool emitOnCapturedContext = true,
+        object state = null)
+
+    public ValueTask<IDisposable> WatchPropertiesChangedAsync<T>(
+        string sender, string path, string @interface,
+        MessageValueReader<T> reader, Action<Notification<T>> handler,
+        ObserverFlags flags, bool emitOnCapturedContext = true,
+        object state = null)
+
+`WatchSignalAsync` builds the `MatchRule` for you;
+`WatchPropertiesChangedAsync` subscribes to
+`org.freedesktop.DBus.Properties.PropertiesChanged` for one interface
+(Arg0 = `@interface`). Dispose the returned `IDisposable` to unsubscribe, or
+call `notification.Stop()` from inside the handler. See OBSERVERS below.
+The `(Exception, T, object, object)` / `(Exception, T)` handler overloads
+are the legacy API: `[Obsolete]`, still working.
+
+Exposing objects:
+
+    public void AddMethodHandler(IPathMethodHandler methodHandler)
+    public void AddMethodHandlers(IReadOnlyList<IPathMethodHandler> methodHandlers)
+    public void RemoveMethodHandler(string path)
+    public void RemoveMethodHandlers(IEnumerable<string> paths)
+
+(`IMethodHandler` overloads exist too — legacy, `[Obsolete]`.)
+
+Owning a bus name:
+
+    public Task RequestNameAsync(string name,
+        RequestNameOptions options = RequestNameOptions.Default,
+        Action<string, object> onLost = null, object actionState = null,
+        bool emitOnCapturedContext = true)
+    public Task<bool> TryRequestNameAsync(string name,
+        RequestNameOptions options = RequestNameOptions.Default,
+        Action<string, object> onLost = null, object actionState = null,
+        bool emitOnCapturedContext = true)
+    public Task QueueNameRequestAsync(string name,
+        RequestNameOptions options = RequestNameOptions.Default,
+        Action<string, object> onAcquired = null,
+        Action<string, object> onLost = null, object actionState = null,
+        bool emitOnCapturedContext = true)
+    public Task<bool> ReleaseNameAsync(string serviceName)
+    public Task<NameOwnerWatcher> WatchNameOwnerAsync(string name)
+
+`RequestNameAsync` throws `DBusException`
+("org.freedesktop.DBus.Error.NameExists") when another connection owns the
+name; `TryRequestNameAsync` returns false instead. Neither queues.
+`QueueNameRequestAsync` waits in the bus queue and calls `onAcquired` when
+the name arrives. `onLost` is called when another connection takes the name
+over; passing it requires `RequestNameOptions.AllowReplacement`.
+`ReleaseNameAsync` returns false when this connection never requested the
+name.
+
+    public Connection AsConnection()     // the legacy wrapper (see below)
+
+
+CONNECTION — THE LEGACY ENTRY POINT ([Obsolete])
+------------------------------------------------
+`Connection` is the older upstream entry point. It is `[Obsolete]`, it
+wraps a `DBusConnection` (`dbusConnection.AsConnection()` returns it) and it
+still works: every member below behaves as documented. New code should use
+`DBusConnection`.
 
     public partial class Connection : IDisposable
 
@@ -188,7 +388,8 @@ One-way sending (signals, or calls flagged `NoReplyExpected`):
 Returns false (and returns the buffer to the pool) when the connection is
 not currently connected.
 
-Subscribing to signals — four overloads; the first is obsolete:
+Subscribing to signals — four overloads, all taking the legacy
+`(Exception, T, object, object)` callback:
 
     [Obsolete("Use an overload that accepts ObserverFlags.")]
     public ValueTask<IDisposable> AddMatchAsync<T>(
@@ -216,7 +417,9 @@ Subscribing to signals — four overloads; the first is obsolete:
         object readerState, object handlerState,
         SynchronizationContext synchronizationContext, ObserverFlags flags)
 
-Prefer the second form: `AddMatchAsync(rule, reader, handler, flags)`.
+Of these, the second form — `AddMatchAsync(rule, reader, handler, flags)` —
+is the usual one in legacy code; new code uses the `Notification` overloads
+on `DBusConnection`.
 Dispose the returned `IDisposable` to unsubscribe. The handler's four
 arguments are `(exception, value, readerState, handlerState)`; `exception`
 is null for a normal delivery and non-null for a terminal notification.
@@ -224,8 +427,10 @@ is null for a normal delivery and non-null for a terminal notification.
 subscribe time and delivers on it; `false` delivers on the connection's own
 read loop.
 
-Exposing objects (server side):
+Exposing objects (server side) — both handler kinds are accepted:
 
+    public void AddMethodHandler(IPathMethodHandler methodHandler)
+    public void AddMethodHandlers(IReadOnlyList<IPathMethodHandler> methodHandlers)
     public void AddMethodHandler(IMethodHandler methodHandler)
     public void AddMethodHandlers(IReadOnlyList<IMethodHandler> methodHandlers)
     public void RemoveMethodHandler(string path)
@@ -259,31 +464,65 @@ connection (`Connection.Session` / `Connection.System`). In a monitor
 callback the message is handed to you inside a `DisposableMessage` — dispose
 it when you are done with it.
 
-There is NO `Connection.CreateMessage(...)` method, no `RequestNameAsync`
-and no `ReleaseNameAsync` on `Connection`. Owning a bus name is done by
-calling `RequestName` / `ReleaseName` on `org.freedesktop.DBus` yourself
-(see COMPLETE EXAMPLES).
+There is NO `Connection.CreateMessage(...)` method. `Connection` also has
+the name-ownership methods described under `DBusConnection`
+(`RequestNameAsync`, `TryRequestNameAsync`, `QueueNameRequestAsync`,
+`ReleaseNameAsync`).
 
 
 ADDRESS
 -------
-    public static class Address
+    public static class DBusAddress
     {
         public static string System  { get; }
         public static string Session { get; }
     }
 
+    [Obsolete] public static class Address     // the legacy name, same values
+
 `System` returns `$DBUS_SYSTEM_BUS_ADDRESS`, falling back to
 `unix:path=/var/run/dbus/system_bus_socket` on non-Windows hosts. `Session`
 returns `$DBUS_SESSION_BUS_ADDRESS`, falling back to the X11 selection
 lookup (needs `$DISPLAY` and `libX11`). EITHER MAY RETURN NULL when the bus
-cannot be located; `new Connection(null)` throws `ArgumentNullException`, so
-check first. Both values are resolved once and cached for the life of the
+cannot be located; `new DBusConnection(null)` throws
+`ArgumentNullException`, so check first. Both values are resolved once and cached for the life of the
 process.
 
 
 CONNECTION OPTIONS
 ------------------
+    public class DBusConnectionOptions
+    {
+        public DBusConnectionOptions(string address)
+        protected internal DBusConnectionOptions()
+        public bool AutoConnect { get; set; }
+        public Action<DBusConnection.ExceptionContext> OnException { get; set; }
+        protected internal virtual ValueTask<SetupResult> SetupAsync(
+            CancellationToken cancellationToken)
+        protected internal virtual void Teardown(object token)
+    }
+
+`AutoConnect` works as described for `ClientConnectionOptions` below.
+`OnException` is called synchronously, and must not throw, whenever an
+exception reaches the connection:
+
+    public sealed class DBusConnection.ExceptionContext
+    {
+        public Exception Exception                     { get; }
+        public DBusConnection.ExceptionSource Source   { get; }
+            // SignalReader, SignalHandler, MethodHandler, ConnectionFailed
+        public bool DisconnectConnection               { get; set; }
+    }
+
+Set `DisconnectConnection = false` to keep the connection alive after a
+signal-reader or signal-handler exception; `ConnectionFailed` always
+disconnects. Override `SetupAsync` (returning a `SetupResult` that carries
+your own connected `Stream`) to supply a custom transport, as
+`ClientConnectionOptions` allows for the legacy API.
+
+The legacy options types follow — `[Obsolete]`, still accepted by
+`Connection`:
+
     public abstract class ConnectionOptions          // internal ctor
 
     public class ClientConnectionOptions : ConnectionOptions
@@ -384,6 +623,7 @@ BASIC VALUES:
     public void WriteDouble(double value)
     public void WriteString(string value)
     public void WriteString(scoped ReadOnlySpan<byte> value)
+    public void WriteString(scoped ReadOnlySpan<char> value)
     public void WriteObjectPath(string value)
     public void WriteObjectPath(ObjectPath value)
     public void WriteObjectPath(scoped ReadOnlySpan<byte> value)
@@ -404,6 +644,7 @@ VALUES WRAPPED IN A VARIANT (signature byte then value, in one call):
     public void WriteVariantDouble(double value)
     public void WriteVariantString(string value)
     public void WriteVariantString(scoped ReadOnlySpan<byte> value)
+    public void WriteVariantString(scoped ReadOnlySpan<char> value)
     public void WriteVariantObjectPath(string value)
     public void WriteVariantObjectPath(scoped ReadOnlySpan<byte> value)
     public void WriteVariantSignature(string value)
@@ -608,7 +849,7 @@ without transferring ownership.
 
 SIGNATURES:
 
-    public ref struct SignatureReader
+    [Obsolete] public ref struct SignatureReader   // legacy; still works
     {
         public SignatureReader(ReadOnlySpan<byte> signature)
         public ReadOnlySpan<byte> Signature { get; }
@@ -620,11 +861,42 @@ Walks a signature one complete type at a time — use it to decide, at run
 time, how to decode a body whose shape you did not know in advance.
 
 
-SERVER SIDE — IMethodHandler AND MethodContext
-----------------------------------------------
-Implement `IMethodHandler` and register it with
+SERVER SIDE — IPathMethodHandler, IMethodHandler AND MethodContext
+------------------------------------------------------------------
+Implement `IPathMethodHandler` and register it with
 `connection.AddMethodHandler(handler)` to answer incoming method calls on
-one object path.
+an object path:
+
+    public interface IPathMethodHandler
+    {
+        string Path { get; }
+        bool HandlesChildPaths { get; }
+        ValueTask HandleMethodAsync(MethodContext context);
+    }
+
+  - `Path` is the object path this handler owns. The same path rules and
+    the one-handler-per-path rule apply as for `IMethodHandler` below.
+  - `HandlesChildPaths = true` makes the handler receive the calls for
+    every path BELOW `Path` too (`context.Request.PathAsString` tells you
+    which one) — one handler can serve a whole tree of objects. Such a tree
+    handler owns its whole subtree: registering it where a descendant path
+    already has a handler, or registering a handler below it, throws
+    `InvalidOperationException`.
+  - `HandleMethodAsync` runs before the next message is read. For slow work,
+    set `context.DisposesAsynchronously = true`, return, and `Dispose()` the
+    context when the reply has been sent; the read loop continues meanwhile.
+  - ANSWER INTROSPECTION YOURSELF. When `context.IsDBusIntrospectRequest` is
+    true, call `context.ReplyIntrospectXml([ yourInterfaceXml ])` (or
+    `ReplyIntrospectXml([])` for a node with no interfaces of its own). A
+    handler that leaves it unanswered makes the caller see `UnknownMethod`.
+    With `HandlesChildPaths = true`, pass the child node names to
+    `ReplyIntrospectXml(interfaceXmls, childNames)` yourself.
+  - Report exceptions with `context.HandleException(ex)` (which by default
+    keeps the connection up) and then `ReplyError(...)`, rather than letting
+    them escape.
+
+`IMethodHandler` is the legacy (`[Obsolete]`) handler interface, still
+accepted by both connection types:
 
     public interface IMethodHandler
     {
@@ -650,26 +922,45 @@ one object path.
 
 If your handler returns without sending a reply, the library replies for
 you: `org.freedesktop.DBus.Peer.Ping` and `.GetMachineId` are answered
-automatically, an introspection request gets the generated XML, and anything
-else gets `org.freedesktop.DBus.Error.UnknownMethod`. So an unhandled member
-does NOT hang the caller.
+automatically, and anything else gets
+`org.freedesktop.DBus.Error.UnknownMethod`. So an unhandled member does NOT
+hang the caller. An unanswered introspection request gets the default
+introspection XML for an `IMethodHandler` but `UnknownMethod` for an
+`IPathMethodHandler` (see above).
 
-    public class MethodContext
+    public sealed class MethodContext : IDisposable
     {
         public Message Request                 { get; }
-        public Connection Connection           { get; }
+        public DBusConnection Connection       { get; }
         public CancellationToken RequestAborted{ get; }
         public bool ReplySent                  { get; }
         public bool NoReplyExpected            { get; }
         public bool IsDBusIntrospectRequest    { get; }
+        public bool IsPropertiesInterfaceRequest { get; }
+        public bool DisposesAsynchronously     { get; set; }
 
         public MessageWriter CreateReplyWriter(string signature)
         public void Reply(MessageBuffer message)
         public void ReplyError(string errorName = null,
                                string errorMsg = null)
+        public void ReplyUnknownMethodError()
         public void ReplyIntrospectXml(
             ReadOnlySpan<ReadOnlyMemory<byte>> interfaceXmls)
+        public void ReplyIntrospectXml(
+            ReadOnlySpan<ReadOnlyMemory<byte>> interfaceXmls,
+            ReadOnlySpan<string> childNames = default)
+        public void ReplyIntrospectXml(
+            ReadOnlySpan<ReadOnlyMemory<byte>> interfaceXmls,
+            IList<string> childNames)
+        public bool HandleException(Exception exception,
+                                    bool shouldDisconnect = false)
+        public void Dispose()
     }
+
+`Connection` is the `DBusConnection` the call arrived on; it converts
+implicitly to the legacy `Connection` type. `Dispose()` (and
+`DisposesAsynchronously`) are for `IPathMethodHandler` only — a legacy
+`IMethodHandler` must not dispose its context.
 
   - `CreateReplyWriter(signature)` returns a `MessageWriter` already carrying
     the method-return header (reply serial and destination filled in from the
@@ -686,8 +977,9 @@ does NOT hang the caller.
   - `ReplyIntrospectXml(...)` may be called only while
     `IsDBusIntrospectRequest` is true, otherwise it throws
     `InvalidOperationException`. Pass the interface XML blocks for this
-    object; the standard `Introspectable` and `Peer` interfaces and the child
-    node names are added for you.
+    object; when you pass at least one, the standard `Introspectable` and
+    `Peer` interfaces are added for you, and the child node names are added
+    for a handler without `HandlesChildPaths`.
 
 Ready-made interface XML blocks for the standard interfaces:
 
@@ -724,7 +1016,7 @@ TYPED GETTERS — each throws when `Type` does not match:
     public VariantValue GetVariantValue()          // unwraps a nested variant
     public T ReadHandle<T>() where T : SafeHandle, new()
 
-    [Obsolete] public string GetObjectPath()       // use GetObjectPathAsString
+    public ObjectPath GetObjectPath()             // converts implicitly to string
 
 CONTAINER ACCESS:
 
@@ -927,20 +1219,41 @@ ENUMERATIONS
     [Flags] public enum ObserverFlags
     {
         None                    = 0,
-        EmitOnConnectionDispose = 1,
+        EmitOnConnectionClosed  = 1,
         EmitOnObserverDispose   = 2,
         NoSubscribe             = 4,
-        EmitOnDispose           = EmitOnConnectionDispose |
-                                  EmitOnObserverDispose
+        EmitOnOwnerChanged      = 8,
+        EmitOnConnectionFailed  = 16,
+        EmitOnReaderFailed      = 32,
+        EmitAll                 = EmitOnConnectionClosed |
+                                  EmitOnObserverDispose |
+                                  EmitOnOwnerChanged |
+                                  EmitOnConnectionFailed |
+                                  EmitOnReaderFailed,
+        [Obsolete] EmitOnConnectionDispose = 1,   // = EmitOnConnectionClosed
+        [Obsolete] EmitOnDispose           = 3    // closed | observer dispose
     }
 
-`ObserverFlags` controls what a signal subscription does at its edges:
-`EmitOnConnectionDispose` calls your handler with an exception when the
-connection is disposed, `EmitOnObserverDispose` does the same when you
-dispose the subscription, and `NoSubscribe` registers the match locally
+`ObserverFlags` chooses which completion notifications a subscription
+delivers: `EmitOnConnectionClosed` when the connection is disposed,
+`EmitOnObserverDispose` when you dispose the subscription,
+`EmitOnConnectionFailed` when the connection fails (including a failure
+caused by an exception in a callback), `EmitOnReaderFailed` when your
+reader throws (the observer completes; the connection stays up), and
+`EmitOnOwnerChanged` when the owner of the well-known name in
+`MatchRule.Sender` changes. `NoSubscribe` registers the match locally
 without sending `AddMatch` to the bus (use it when another subscription
-already covers the traffic). `EmitOnDispose` is the both-edges combination.
-When the peer is not a bus, `NoSubscribe` is applied automatically.
+already covers the traffic); when the peer is not a bus it is applied
+automatically. Legacy `(Exception, T, ...)` callbacks always receive
+connection-failure notifications, whatever the flags.
+
+    public enum NotificationType
+    { Value = 1, ObserverDisposed, ConnectionClosed, ConnectionFailed,
+      ReaderFailed, OwnerChanged }        // 0 is never a valid notification
+
+    [Flags] public enum RequestNameOptions : uint
+    { None = 0, AllowReplacement = 1, ReplaceExisting = 2,
+      Default = AllowReplacement | ReplaceExisting }
 
 
 MATCH RULES
@@ -972,6 +1285,57 @@ specification defines, including `path_namespace`, `arg0path` and
 `arg0namespace`.
 
 
+OBSERVERS — Notification AND Notification<T>
+--------------------------------------------
+Current-API subscriptions deliver every event to one handler as a
+`Notification<T>` (or `Notification` when there is no body reader):
+
+    public readonly struct Notification<T>
+    {
+        public NotificationType Type       { get; }
+        public bool HasValue               { get; }   // a message arrived
+        public T Value                     { get; }   // throws unless HasValue
+        public bool IsCompletion           { get; }   // the observer ended
+        public Exception CompletionReason  { get; }   // throws unless IsCompletion
+        public object State                { get; }
+        public void Stop()                            // unsubscribe, silently
+    }
+
+Exactly one of `HasValue` and `IsCompletion` is true. A completion is
+delivered only for the edges you asked for with `ObserverFlags`, and it is
+always the last notification. `Stop()` ends the subscription from inside
+the handler without a completion notification.
+`ObserverHandler.IsDisposed(reason)`, `.IsObserverDisposed(reason)`,
+`.IsConnectionDisposed(reason)` and `.IsOwnerChanged(reason)` classify a
+`CompletionReason` (the legacy `ActionException` offers the first three).
+
+
+NAME OWNERS, SERVICES AND OBJECTS
+---------------------------------
+    public sealed class NameOwnerWatcher : IDisposable
+    {
+        public string GetCurrentOwner()
+        public Task<string> WaitForOwnerAsync(CancellationToken ct = default)
+        public CancellationToken GetOwnerChangedCancellationToken(string owner)
+        public static string GetOwnerBusName(string owner)
+        public void Dispose()
+    }
+
+`await connection.WatchNameOwnerAsync("org.example.Service")` tracks who
+owns a well-known name. The owner strings it returns are opaque: use them as
+the `destination` of a method call or as `MatchRule.Sender` to talk to that
+exact owner instance (a call to a replaced owner fails with
+`DBusOwnerChangedException`), and `GetOwnerBusName(owner)` to get the
+unique name (":1.42") out of one.
+
+    public readonly struct DBusService     // (connection, bus name)
+    public class DBusObject                // (connection, destination, path)
+
+`DBusService` pairs a connection with a bus name, and `DBusObject` is a
+convenience base class for hand-written proxies (`Connection`,
+`Destination`, `Path`, `Service`).
+
+
 DELEGATES
 ---------
     public delegate T MessageValueReader<T>(Message message, object state);
@@ -991,43 +1355,42 @@ descriptors reach you as `SafeHandle` values through `Reader.ReadHandle<T>`,
 
 EXCEPTIONS
 ----------
-    public class DBusException : Exception
-    {
-        public DBusException(string errorName, string errorMessage)
-        public string ErrorName    { get; }
-        public string ErrorMessage { get; }
-    }
+    Exception
+      DBusExceptionBase
+        DBusConnectionException
+          DBusConnectFailedException      could not connect
+            ConnectException              [Obsolete] — the type thrown
+          DBusConnectionClosedException   the connection is closed (also for
+                                          calls still in flight);
+                                          InnerException is the reason
+            DisconnectedException         [Obsolete] — the type thrown
+        DBusMessageException
+          DBusErrorReplyException         the peer replied with a D-Bus error:
+                                          ErrorName, ErrorMessage
+            DBusException                 [Obsolete] — the type thrown
+          DBusReadException               the body did not match what you read
+          DBusUnexpectedValueException    an unexpected reply or value
+            ProtocolException             [Obsolete]
+          DBusOwnerChangedException       the owner of the name you were
+                                          talking to was replaced
 
-Thrown by `CallMethodAsync` when the peer replies with a D-Bus error.
 `ErrorName` is the D-Bus error name, e.g.
-"org.freedesktop.DBus.Error.UnknownMethod".
+"org.freedesktop.DBus.Error.UnknownMethod". CATCH THE CURRENT BASE TYPES
+(`DBusErrorReplyException`, `DBusConnectionClosedException`,
+`DBusConnectFailedException`, or `DBusExceptionBase` for all of them): the
+library throws the legacy subtypes for compatibility, so a check for an
+exact type fails. Legacy code catching `DBusException`,
+`DisconnectedException` or `ConnectException` keeps working.
 
-    public class ConnectException : Exception
-    {
-        public ConnectException(string message)
-        public ConnectException(string message, Exception innerException)
-    }
-
-    public class DisconnectedException : Exception   // internal constructor
-
-Thrown when the connection is closed — including for calls that were still
-in flight. Its `InnerException` is the reason.
-
-    public class ProtocolException : Exception
-    {
-        public ProtocolException(string message)
-    }
-
-Malformed or unexpected wire data (a bad signature, a truncated body).
-
-    public static class ActionException
+    public static class ObserverHandler      // ActionException is the legacy name
     {
         public static bool IsObserverDisposed(Exception exception)
         public static bool IsConnectionDisposed(Exception exception)
         public static bool IsDisposed(Exception exception)
+        public static bool IsOwnerChanged(Exception exception)
     }
 
-Use these inside a signal handler to tell an orderly shutdown ("you disposed
+Use these on a completion reason to tell an orderly shutdown ("you disposed
 the subscription", "you disposed the connection") from a real failure,
 instead of matching on exception types or messages.
 
@@ -1045,14 +1408,14 @@ COMPLETE EXAMPLES
     {
         public static async Task RunAsync()
         {
-            string address = Address.Session;
+            string address = DBusAddress.Session;
             if (address == null)
             {
                 Console.WriteLine("No session bus available.");
                 return;
             }
 
-            using var connection = new Connection(address);
+            using var connection = new DBusConnection(address);
             await connection.ConnectAsync();
 
             string[] names = await connection.CallMethodAsync(
@@ -1068,13 +1431,13 @@ COMPLETE EXAMPLES
 
         // A local/static helper keeps the ref struct writer out of the
         // async method body.
-        private static MessageBuffer CreateMessage(Connection connection)
+        private static MessageBuffer CreateMessage(DBusConnection connection)
         {
             using var writer = connection.GetMessageWriter();
             writer.WriteMethodCallHeader(
-                destination: Connection.DBusServiceName,
-                path:        Connection.DBusObjectPath,
-                @interface:  Connection.DBusInterface,
+                destination: "org.freedesktop.DBus",
+                path:        "/org/freedesktop/DBus",
+                @interface:  "org.freedesktop.DBus",
                 member:      "ListNames");
             return writer.CreateMessage();
         }
@@ -1084,7 +1447,7 @@ A call WITH arguments differs only in the header's `signature` plus the body
 writes that follow it:
 
     private static MessageBuffer CreateConcatMessage(
-        Connection connection, string lhs, string rhs)
+        DBusConnection connection, string lhs, string rhs)
     {
         using var writer = connection.GetMessageWriter();
         writer.WriteMethodCallHeader(
@@ -1112,14 +1475,14 @@ writes that follow it:
     public static class SignalExample
     {
         public static async Task<IDisposable> WatchNameOwnerChangedAsync(
-            Connection connection)
+            DBusConnection connection)
         {
             var rule = new MatchRule
             {
                 Type      = MessageType.Signal,
-                Sender    = Connection.DBusServiceName,
-                Path      = Connection.DBusObjectPath,
-                Interface = Connection.DBusInterface,
+                Sender    = "org.freedesktop.DBus",
+                Path      = "/org/freedesktop/DBus",
+                Interface = "org.freedesktop.DBus",
                 Member    = "NameOwnerChanged",
             };
 
@@ -1134,26 +1497,26 @@ writes that follow it:
                     string newOwner = reader.ReadString();
                     return (name, oldOwner, newOwner);
                 },
-                // handler: (exception, value, readerState, handlerState)
-                (Exception exception,
-                 (string Name, string Old, string New) value,
-                 object readerState,
-                 object handlerState) =>
+                // handler: one Notification per message or completion
+                (Notification<(string Name, string Old, string New)> n) =>
                 {
-                    if (exception != null)
+                    if (n.IsCompletion)
                     {
-                        if (!ActionException.IsDisposed(exception))
+                        if (!ObserverHandler.IsDisposed(n.CompletionReason))
                         {
                             Console.WriteLine(
-                                $"subscription ended: {exception.Message}");
+                                $"subscription ended: {n.CompletionReason.Message}");
                         }
                         return;
                     }
 
+                    var value = n.Value;
                     Console.WriteLine(
                         $"{value.Name}: '{value.Old}' -> '{value.New}'");
                 },
-                ObserverFlags.EmitOnDispose);
+                emitOnCapturedContext: false,
+                flags: ObserverFlags.EmitOnConnectionClosed |
+                       ObserverFlags.EmitOnConnectionFailed);
         }
     }
 
@@ -1163,12 +1526,10 @@ writes that follow it:
     // ... later ...
     subscription.Dispose();          // unsubscribes
 
-To deliver on the current SynchronizationContext (a UI thread, say), use the
-longer overload and pass `emitOnCapturedContext: true`:
-
-    await connection.AddMatchAsync(rule, reader, handler,
-        readerState: null, handlerState: null,
-        emitOnCapturedContext: true, flags: ObserverFlags.EmitOnDispose);
+To deliver on the current SynchronizationContext (a UI thread, say), pass
+`emitOnCapturedContext: true` (the default) when subscribing from that
+context. `WatchSignalAsync(sender, path, @interface, signal, reader,
+handler, flags)` builds the same `MatchRule` for you.
 
 
 3 — EXPOSE AN OBJECT ON THE BUS WITH A METHOD HANDLER
@@ -1177,19 +1538,36 @@ longer overload and pass `emitOnCapturedContext: true`:
     using System.Threading.Tasks;
     using CodeBrix.Platform.LinuxDBus;
 
-    public sealed class StringOperations : IMethodHandler
+    public sealed class StringOperations : IPathMethodHandler
     {
         public const string InterfaceName = "com.example.StringOperations";
 
+        private static readonly ReadOnlyMemory<byte> InterfaceXml =
+            """
+            <interface name="com.example.StringOperations">
+              <method name="Concat">
+                <arg direction="in" type="s"/>
+                <arg direction="in" type="s"/>
+                <arg direction="out" type="s"/>
+              </method>
+            </interface>
+
+            """u8.ToArray();
+
         public string Path => "/com/example/StringOperations";
 
-        // true: the connection awaits this handler before reading the next
-        // message. Return false to let the read loop continue while a slow
-        // handler runs.
-        public bool RunMethodHandlerSynchronously(Message message) => true;
+        // false: this handler serves only its own path, not the paths below
+        public bool HandlesChildPaths => false;
 
         public ValueTask HandleMethodAsync(MethodContext context)
         {
+            // An IPathMethodHandler answers introspection itself.
+            if (context.IsDBusIntrospectRequest)
+            {
+                context.ReplyIntrospectXml([ InterfaceXml ]);
+                return default;
+            }
+
             Message request = context.Request;
 
             if (request.InterfaceAsString == InterfaceName &&
@@ -1218,34 +1596,19 @@ longer overload and pass `emitOnCapturedContext: true`:
         }
     }
 
-Hosting it, including taking a well-known bus name (there is no
-`RequestNameAsync` helper on `Connection`; call the bus method yourself):
+Hosting it, including taking a well-known bus name:
 
-    using var connection = new Connection(Address.Session);
+    using var connection = new DBusConnection(DBusAddress.Session);
     await connection.ConnectAsync();
 
     connection.AddMethodHandler(new StringOperations());
 
-    await connection.CallMethodAsync(CreateRequestName(
-        connection, "com.example.Service"));
+    // throws DBusException (NameExists) if another connection owns it;
+    // TryRequestNameAsync returns false instead
+    await connection.RequestNameAsync("com.example.Service");
 
     // keep the process alive until the bus drops us
     Exception reason = await connection.DisconnectedAsync();
-
-    static MessageBuffer CreateRequestName(Connection connection,
-                                           string name)
-    {
-        using var writer = connection.GetMessageWriter();
-        writer.WriteMethodCallHeader(
-            destination: Connection.DBusServiceName,
-            path:        Connection.DBusObjectPath,
-            @interface:  Connection.DBusInterface,
-            member:      "RequestName",
-            signature:   "su");
-        writer.WriteString(name);
-        writer.WriteUInt32(0);      // flags: none
-        return writer.CreateMessage();
-    }
 
 Reporting a failure back to the caller — the caller's `CallMethodAsync`
 throws `DBusException` with exactly these values:
@@ -1259,7 +1622,7 @@ throws `DBusException` with exactly these values:
 Writing an `a{sv}` body:
 
     private static MessageBuffer CreateSetPropertiesMessage(
-        Connection connection)
+        DBusConnection connection)
     {
         var properties = new Dictionary<string, VariantValue>
         {
@@ -1337,7 +1700,7 @@ Writing a variant on its own (signature "v"), and reading one back:
         // Returns e.g. the hostname from systemd-hostnamed.
         public static async Task<string> GetHostnameAsync()
         {
-            using var connection = new Connection(Address.System);
+            using var connection = new DBusConnection(DBusAddress.System);
             await connection.ConnectAsync();
 
             VariantValue value = await connection.CallMethodAsync(
@@ -1353,7 +1716,7 @@ Writing a variant on its own (signature "v"), and reading one back:
         }
 
         private static MessageBuffer CreateGetMessage(
-            Connection connection, string destination, string path,
+            DBusConnection connection, string destination, string path,
             string @interface, string property)
         {
             using var writer = connection.GetMessageWriter();
@@ -1441,14 +1804,14 @@ Program.cs:
     using System.Threading.Tasks;
     using CodeBrix.Platform.LinuxDBus;
 
-    string address = Address.Session;
+    string address = DBusAddress.Session;
     if (address == null)
     {
         Console.Error.WriteLine("No session bus (DBUS_SESSION_BUS_ADDRESS).");
         return 1;
     }
 
-    using var connection = new Connection(address);
+    using var connection = new DBusConnection(address);
     await connection.ConnectAsync();
 
     Console.WriteLine($"connected as {connection.UniqueName}");
@@ -1492,16 +1855,18 @@ PERFORMANCE TIPS
     a blocking `Send`, which stalls the connection's read loop until your
     context runs the callback.
 
-  - Return `false` from `RunMethodHandlerSynchronously` for handlers that
-    await I/O. Returning `true` keeps the read loop parked on your handler,
+  - For a handler that awaits I/O, set `context.DisposesAsynchronously =
+    true` and dispose the context when done (`IPathMethodHandler`), or
+    return `false` from `RunMethodHandlerSynchronously` (legacy
+    `IMethodHandler`). Otherwise the read loop stays parked on your handler,
     so one slow method call delays every other message on the connection.
 
-  - Use `Connection.Session` / `Connection.System` when many components in
-    one process each want a bus connection; they are shared and
-    auto-connecting, so you get one socket instead of many. (Mind their
+  - Use `DBusConnection.Session` / `DBusConnection.System` when many
+    components in one process each want a bus connection; they are shared
+    and auto-connecting, so you get one socket instead of many. (Mind their
     AutoConnect restrictions, below.)
 
-  - Reuse one `Connection` for the lifetime of your component. Connecting
+  - Reuse one `DBusConnection` for the lifetime of your component. Connecting
     performs a SASL handshake and a `Hello` round-trip; it is not something
     to do per call.
 
@@ -1514,11 +1879,31 @@ COMMON PITFALLS TO AVOID
     must call `CallMethodAsync<T>(MessageBuffer, MessageValueReader<T>,
     object readerState = null)`.
 
-  - `Connection` IS `IDisposable`, NOT `IAsyncDisposable`. `await using var
-    connection = new Connection(...)` does not compile, and there is no
-    `DisposeAsync()`. Use `using var` / `Dispose()`.
+  - `DBusConnection` IS `IDisposable`, NOT `IAsyncDisposable`. `await using
+    var connection = new DBusConnection(...)` does not compile, and there is
+    no `DisposeAsync()`. Use `using var` / `Dispose()`.
 
-  - There is no `Connection.CreateMessage(...)`. Messages are built with
+  - THE LEGACY API RAISES CS0618. `Connection`, `Address`,
+    `IMethodHandler`, the `(Exception, T, ...)` callback overloads and the
+    legacy exception types are `[Obsolete]`. They work, but new code should
+    use the current API (see CURRENT API AND LEGACY API) rather than
+    suppressing the warning.
+
+  - DO NOT ASSERT EXACT EXCEPTION TYPES. The library throws legacy subtypes
+    (`DBusException`, `DisconnectedException`, `ConnectException`) of the
+    current exception types, so `Assert.Throws<DBusErrorReplyException>`
+    and `ex.GetType() == typeof(...)` checks fail. Use `ThrowsAny`, `is` or
+    `catch (BaseType)`.
+
+  - AN IPathMethodHandler MUST ANSWER INTROSPECTION ITSELF. Leaving an
+    `Introspect` call unanswered gives the caller `UnknownMethod` (a legacy
+    `IMethodHandler` still gets the default XML from the library).
+
+  - A `Notification` OBSERVER HEARS ONLY THE COMPLETIONS IT ASKED FOR.
+    Without `ObserverFlags.EmitOnConnectionFailed` it is NOT told when the
+    connection dies. Pick the flags you need, or `ObserverFlags.EmitAll`.
+
+  - There is no `DBusConnection.CreateMessage(...)`. Messages are built with
     `connection.GetMessageWriter()` plus a header-writing call.
 
   - `Reader` AND `MessageWriter` ARE `ref struct`s. They cannot be stored in
@@ -1547,16 +1932,17 @@ COMMON PITFALLS TO AVOID
     message that the peer rejects, or worse, silently misreads.
 
   - A THROW INSIDE YOUR CALLBACK TEARS DOWN THE CONNECTION. That applies to
-    the `MessageValueReader<T>`, to the signal handler and to
-    `IMethodHandler.HandleMethodAsync`. The connection is disconnected with
-    your exception as the reason, and the handler is then called once more
-    with a `DisconnectedException` wrapping it. Guard your callbacks.
+    the `MessageValueReader<T>`, to the signal handler and to a method
+    handler. The connection is disconnected with your exception as the
+    reason (see SECURITY-RELEVANT BEHAVIOUR for the flags and
+    `DBusConnectionOptions.OnException` that change this). Guard your
+    callbacks.
 
   - AUTOCONNECT CONNECTIONS REFUSE SEVERAL MEMBERS. On a connection created
     with `AutoConnect = true` — which includes the shared
-    `Connection.Session` and `Connection.System` — `UniqueName`,
-    `TrySendMessage`, `DisconnectedAsync`, `AddMethodHandler(s)` and
-    `RemoveMethodHandler(s)` throw `InvalidOperationException("Method cannot
+    `DBusConnection.Session` and `DBusConnection.System` — `UniqueName`,
+    `TrySendMessage`, `DisconnectedAsync`, `AddMethodHandler(s)`,
+    `RemoveMethodHandler(s)` and the name-ownership methods throw `InvalidOperationException("Method cannot
     be used on autoconnect connections.")`. Host objects on a plain
     connection you connected explicitly. `BecomeMonitorAsync` additionally
     refuses shared connections.
@@ -1565,8 +1951,8 @@ COMMON PITFALLS TO AVOID
     a second call throws `InvalidOperationException`. It takes no
     CancellationToken.
 
-  - `Address.Session` / `Address.System` CAN RETURN NULL, and
-    `new Connection(null)` throws `ArgumentNullException`. Check before
+  - `DBusAddress.Session` / `DBusAddress.System` CAN RETURN NULL, and
+    `new DBusConnection(null)` throws `ArgumentNullException`. Check before
     constructing. Both are cached on first access, so setting
     `DBUS_SESSION_BUS_ADDRESS` after the first read has no effect.
 
@@ -1580,9 +1966,12 @@ COMMON PITFALLS TO AVOID
     `VariantExtensions.AsVariant()` extensions, and every `AsVariant()`
     member produce CS0618 outside DEBUG. Use `VariantValue` and
     `AsVariantValue()`. Likewise `Signature(string)` is obsolete (use the
-    `ReadOnlySpan<byte>` constructor with a `"..."u8` literal) and
-    `VariantValue.GetObjectPath()` is obsolete (use
-    `GetObjectPathAsString()`).
+    `ReadOnlySpan<byte>` constructor with a `"..."u8` literal).
+
+  - `VariantValue.GetObjectPath()` RETURNS AN `ObjectPath`, not a string.
+    `string p = vv.GetObjectPath();` still compiles (the conversion is
+    implicit), but `var p = vv.GetObjectPath();` gives you an `ObjectPath`;
+    call `GetObjectPathAsString()` when you want the string.
 
   - VariantValue GETTERS ARE TYPE-CHECKED AND THROW. Check `Type` (and
     `ItemType` / `KeyType` / `ValueType` for containers) before calling
@@ -1626,9 +2015,6 @@ WHAT THIS PACKAGE DOES NOT DO
     and `org.freedesktop.DBus.ObjectManager` are ordinary interfaces you
     call and implement yourself; only their introspection XML is provided.
 
-  - NO NAME OWNERSHIP API. `RequestName` and `ReleaseName` are not wrapped;
-    call them on `org.freedesktop.DBus` yourself.
-
   - NO BUS DAEMON. It does not start, spawn or embed `dbus-daemon`, and it
     does not implement the bus side of the protocol (only the peer side,
     plus the `Peer` and `Introspectable` replies).
@@ -1653,9 +2039,19 @@ The test suite is the executable specification for everything above:
   SynchronizationContext behaviour, observer/handler exception semantics:
     https://github.com/ellisnet/CodeBrix.Platform.LinuxDBus/blob/main/tests/CodeBrix.Platform.LinuxDBus.Tests/ConnectionTests.cs
 
-  Signal sender verification against a real bus, plus a worked
-  RequestName / ReleaseName pair written as extension methods:
+  Signal sender verification against a real bus:
     https://github.com/ellisnet/CodeBrix.Platform.LinuxDBus/blob/main/tests/CodeBrix.Platform.LinuxDBus.Tests/SignalOwnerTests.cs
+
+  Owning bus names (RequestNameAsync, TryRequestNameAsync,
+  QueueNameRequestAsync, ReleaseNameAsync) and tracking owners:
+    https://github.com/ellisnet/CodeBrix.Platform.LinuxDBus/blob/main/tests/CodeBrix.Platform.LinuxDBus.Tests/ServiceNameTests.cs
+    https://github.com/ellisnet/CodeBrix.Platform.LinuxDBus/blob/main/tests/CodeBrix.Platform.LinuxDBus.Tests/NameOwnerWatcherTests.cs
+
+  DBusConnectionOptions.OnException and ExceptionContext:
+    https://github.com/ellisnet/CodeBrix.Platform.LinuxDBus/blob/main/tests/CodeBrix.Platform.LinuxDBus.Tests/ExceptionContextTests.cs
+
+  The legacy API, exercised exactly as code written against it uses it:
+    https://github.com/ellisnet/CodeBrix.Platform.LinuxDBus/tree/main/tests/CodeBrix.Platform.LinuxDBus.Tests/Legacy
 
   Reader coverage for every wire type, including handles and variants:
     https://github.com/ellisnet/CodeBrix.Platform.LinuxDBus/blob/main/tests/CodeBrix.Platform.LinuxDBus.Tests/ReaderTests.cs
@@ -1670,7 +2066,7 @@ The test suite is the executable specification for everything above:
     https://github.com/ellisnet/CodeBrix.Platform.LinuxDBus/blob/main/tests/CodeBrix.Platform.LinuxDBus.Tests/IntrospectionXmlTests.cs
 
   Connecting over each transport (unix, unix-abstract, tcp) and supplying
-  your own already-connected Stream via ClientConnectionOptions:
+  your own already-connected Stream via the connection options:
     https://github.com/ellisnet/CodeBrix.Platform.LinuxDBus/blob/main/tests/CodeBrix.Platform.LinuxDBus.Tests/TransportTests.cs
 
   DBusException / error-reply behaviour:
@@ -1688,10 +2084,10 @@ QUICK REFERENCE CARD
     Target ........... .NET 10 or later, Linux, MIT, no dependencies
 
   CONNECT
-    string addr = Address.Session;         // or Address.System; may be null
-    using var c = new Connection(addr);         // IDisposable, NOT async
+    string addr = DBusAddress.Session;     // or DBusAddress.System; may be null
+    using var c = new DBusConnection(addr);     // IDisposable, NOT async
     await c.ConnectAsync();                     // no CancellationToken
-    Connection.Session / Connection.System      // shared + AutoConnect
+    DBusConnection.Session / .System            // shared + AutoConnect
 
   BUILD A MESSAGE  (in a non-async local function)
     using var w = c.GetMessageWriter();
@@ -1718,17 +2114,19 @@ QUICK REFERENCE CARD
   SIGNALS
     var rule = new MatchRule { Type = MessageType.Signal, Sender = ...,
                                Path = ..., Interface = ..., Member = ... };
-    IDisposable sub = await c.AddMatchAsync(rule, reader, handler,
-                                            ObserverFlags.EmitOnDispose);
-    sub.Dispose();                              // unsubscribe
+    IDisposable sub = await c.AddMatchAsync(rule, reader,
+        (Notification<T> n) => { if (n.HasValue) Use(n.Value); },
+        flags: ObserverFlags.EmitOnConnectionFailed);
+    sub.Dispose();                              // unsubscribe (or n.Stop())
 
   SERVE OBJECTS
-    class H : IMethodHandler {
+    class H : IPathMethodHandler {
         public string Path => "/com/example/Obj";
-        public bool RunMethodHandlerSynchronously(Message m) => true;
+        public bool HandlesChildPaths => false;
         public ValueTask HandleMethodAsync(MethodContext ctx) { ... }
-    }
+    }                                   // answer IsDBusIntrospectRequest!
     c.AddMethodHandler(new H());
+    await c.RequestNameAsync("com.example.Service");
     using var rw = ctx.CreateReplyWriter("s");
     rw.WriteString(result); ctx.Reply(rw.CreateMessage());
     ctx.ReplyError("com.example.Error.X", "message");
@@ -1740,11 +2138,18 @@ QUICK REFERENCE CARD
     vv.GetItem(i) / GetDictionaryEntry(i) / GetVariantValue()
 
   EXCEPTIONS
-    DBusException (ErrorName, ErrorMessage) ... peer replied with an error
-    ConnectException ......................... could not connect
-    DisconnectedException .................... connection ended
-    ProtocolException ........................ malformed wire data
-    ActionException.IsDisposed(ex) ........... orderly shutdown, not a fault
+    DBusErrorReplyException (ErrorName, ErrorMessage) .. peer replied with
+                                                         an error
+    DBusConnectFailedException ........................ could not connect
+    DBusConnectionClosedException ..................... connection ended
+    DBusReadException / DBusUnexpectedValueException .. bad wire data
+    ObserverHandler.IsDisposed(reason) ................ orderly shutdown
+    (the library throws the [Obsolete] subtypes DBusException,
+     ConnectException, DisconnectedException — catch the base types)
+
+  LEGACY ([Obsolete], still works)
+    Connection, Address, ClientConnectionOptions, IMethodHandler, Variant,
+    (Exception, T, object, object) callbacks, ActionException
 
   REMEMBER
     Reader/MessageWriter are ref structs — no async, no lambdas, no fields.

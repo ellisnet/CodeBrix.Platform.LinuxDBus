@@ -14,17 +14,22 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
 // Using obsolete generic read members
 #pragma warning disable CS0618
 
 public ref partial struct Reader
 {
-    /// <summary>Read Dictionary Start.</summary>
+    /// <summary>
+    /// Reads the start of a dictionary and returns a position for detecting the end.
+    /// </summary>
     public ArrayEnd ReadDictionaryStart()
         => ReadArrayStart(ProtocolConstants.StructAlignment);
 
-    // Read method for the common 'a{sv}' type.
-    /// <summary>Read Dictionary Of String To Variant Value.</summary>
+    /// <summary>
+    /// Reads a dictionary with <see cref="string"/> keys and <see cref="VariantValue"/> values.
+    /// </summary>
+    /// <remarks>This is a helper method for reading the common 'a{sv}' D-Bus type.</remarks>
     [UnconditionalSuppressMessage("ReflectionAnalysis", "IL2026")] // It's safe to call ReadDictionary with these types.
     public Dictionary<string, VariantValue> ReadDictionaryOfStringToVariantValue()
         => ReadDictionary<string, VariantValue>();

@@ -1,5 +1,3 @@
-using System.Net.Sockets;
-using System.Threading.Channels;
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
@@ -8,14 +6,19 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
+#pragma warning disable CS0618 // the library uses its own [Obsolete] legacy API, kept for 0.21.3 compatibility
+
 #pragma warning disable VSTHRD100 // Avoid "async void" methods
 
 class MessageStream : IMessageStream
@@ -24,6 +27,7 @@ class MessageStream : IMessageStream
     private readonly Socket _socket;
     private readonly Stream _stream;
     private UnixFdCollection _fdCollection;
+    private int _handlesFromEarlierReads;
     private bool _supportsFdPassing;
     private readonly MessagePool _messagePool;
 
@@ -153,13 +157,46 @@ class MessageStream : IMessageStream
 
         void ReadMessages<TState>(ref ReadOnlySequence<byte> buffer, IMessageStream.MessageReceivedHandler<TState> handler, TState state)
         {
+            // A single read can return several messages. Linux returns file descriptors with the first bytes of the
+            // data they were sent with, and ends the read there. So the descriptors of a read belong to a message whose
+            // bytes are in that read, which need not be the first message parsed from it.
+            UnixFdCollection fdCollection = _fdCollection;
+            int handleCount = fdCollection?.Count ?? 0;
             Message message;
-            while ((message = Message.TryReadMessage(_messagePool, ref buffer, _fdCollection, _isMonitor)) != null)
+            while ((message = Message.TryReadMessage(_messagePool, ref buffer, fdCollection, _isMonitor)) != null)
             {
-                // Discard any file descriptors that were received but not claimed by the message.
-                _fdCollection?.DiscardHandles();
+                if (_handlesFromEarlierReads > 0)
+                {
+                    // This message started in an earlier read. The handles of earlier reads were sent with it.
+                    bool unclaimed = _handlesFromEarlierReads > handleCount - fdCollection.Count;
+                    _handlesFromEarlierReads = 0;
+                    if (unclaimed)
+                    {
+                        message.ReturnToPool();
+                        fdCollection.DiscardHandles();
+                        throw new DBusReadException("Received more handles than UNIX_FDS.");
+                    }
+                }
 
                 handler(closeReason: null, message, state);
+            }
+
+            if (fdCollection is not null)
+            {
+                if (buffer.IsEmpty)
+                {
+                    // There mustn't be handles without a message.
+                    if (fdCollection.Count > 0)
+                    {
+                        fdCollection.DiscardHandles();
+                        throw new DBusReadException("Received more handles than UNIX_FDS.");
+                    }
+                }
+                else
+                {
+                    // Keep the handles for the partially received message at the end of the buffer.
+                    _handlesFromEarlierReads = fdCollection.Count;
+                }
             }
         }
 
@@ -387,11 +424,11 @@ class MessageStream : IMessageStream
             span = span.Slice(0, (int)src.Length);
             if (!span.EndsWith((ReadOnlySpan<byte>)new byte[] { (byte)'\r' }))
             {
-                throw new ProtocolException("Authentication messages from server must end with '\\r\\n'.");
+                throw new ConnectException("Authentication messages from server must end with '\\r\\n'.");
             }
             if (span.Length == 1)
             {
-                throw new ProtocolException("Received empty authentication message from server.");
+                throw new ConnectException("Received empty authentication message from server.");
             }
             return span.Length - 1;
         }

@@ -3,19 +3,9 @@ using System.Collections.Generic;
 using System.Text;
 using System.Xml;
 using Xunit;
-using System.Buffers;
-using System.Buffers.Binary;
-using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
-using System.IO;
-using System.Linq;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using System.Threading;
-using System.Threading.Tasks;
-using Nerdbank.Streams;
 
-namespace CodeBrix.Platform.LinuxDBus.Tests; //was previously: CodeBrix.Platform.LinuxDBus.Tests;
+namespace CodeBrix.Platform.LinuxDBus.Tests; //was previously: Tmds.DBus.Protocol.Tests;
+
 public class IntrospectionXmlTests
 {
     [Theory, MemberData(nameof(IntrospectionXmlTestData))]

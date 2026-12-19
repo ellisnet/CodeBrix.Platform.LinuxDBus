@@ -14,7 +14,10 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
-/// <summary>Message.</summary>
+
+/// <summary>
+/// Represents a received D-Bus message.
+/// </summary>
 public sealed class Message
 {
     private const int HeaderFieldsLengthOffset = 12;
@@ -24,19 +27,32 @@ public sealed class Message
 
     private UnixFdCollection _handles;
     private ReadOnlySequence<byte> _body;
+    private int _refCount = 1;
 
-    /// <summary>Is Big Endian.</summary>
+    /// <summary>
+    /// Returns whether the message uses big-endian byte order.
+    /// </summary>
     public bool IsBigEndian { get; private set; }
-    /// <summary>Serial.</summary>
+    /// <summary>
+    /// Gets the serial number of the message.
+    /// </summary>
     public uint Serial { get; private set; }
-    /// <summary>Message Flags.</summary>
+    /// <summary>
+    /// Gets the message flags.
+    /// </summary>
     public MessageFlags MessageFlags { get; private set; }
-    /// <summary>Message Type.</summary>
+    /// <summary>
+    /// Gets the message type.
+    /// </summary>
     public MessageType MessageType { get; private set; }
 
-    /// <summary>Reply Serial.</summary>
+    /// <summary>
+    /// Gets the serial number of the message this is a reply to.
+    /// </summary>
     public uint? ReplySerial { get; private set; }
-    /// <summary>Unix Fd Count.</summary>
+    /// <summary>
+    /// Gets the number of Unix file descriptors associated with the message.
+    /// </summary>
     public int UnixFdCount { get; private set; }
 
     private HeaderBuffer _path;
@@ -47,49 +63,92 @@ public sealed class Message
     private HeaderBuffer _sender;
     private HeaderBuffer _signature;
 
-    /// <summary>Path As String.</summary>
+    /// <summary>
+    /// Gets the object path as a string.
+    /// </summary>
     public string PathAsString => _path.ToString();
-    /// <summary>Interface As String.</summary>
+    /// <summary>
+    /// Gets the interface name as a string.
+    /// </summary>
     public string InterfaceAsString => _interface.ToString();
-    /// <summary>Member As String.</summary>
+    /// <summary>
+    /// Gets the member name as a string.
+    /// </summary>
     public string MemberAsString => _member.ToString();
-    /// <summary>Error Name As String.</summary>
+    /// <summary>
+    /// Gets the error name as a string.
+    /// </summary>
     public string ErrorNameAsString => _errorName.ToString();
-    /// <summary>Destination As String.</summary>
+    /// <summary>
+    /// Gets the destination bus name as a string.
+    /// </summary>
     public string DestinationAsString => _destination.ToString();
-    /// <summary>Sender As String.</summary>
+    /// <summary>
+    /// Gets the sender bus name as a string.
+    /// </summary>
     public string SenderAsString => _sender.ToString();
-    /// <summary>Signature As String.</summary>
-    public string SignatureAsString => _signature.ToString();
+    /// <summary>
+    /// Gets the signature as a string.
+    /// </summary>
+    public string SignatureAsString
+        => _signature.ToString() ?? ""; // Omitting the header is the same as an empty signature.
 
-    /// <summary>Path.</summary>
+    /// <summary>
+    /// Gets the object path as a byte span.
+    /// </summary>
     public ReadOnlySpan<byte> Path => _path.Span;
-    /// <summary>Interface.</summary>
+    /// <summary>
+    /// Gets the interface name as a byte span.
+    /// </summary>
     public ReadOnlySpan<byte> Interface => _interface.Span;
-    /// <summary>Member.</summary>
+    /// <summary>
+    /// Gets the member name as a byte span.
+    /// </summary>
     public ReadOnlySpan<byte> Member => _member.Span;
-    /// <summary>Error Name.</summary>
+    /// <summary>
+    /// Gets the error name as a byte span.
+    /// </summary>
     public ReadOnlySpan<byte> ErrorName => _errorName.Span;
-    /// <summary>Destination.</summary>
+    /// <summary>
+    /// Gets the destination bus name as a byte span.
+    /// </summary>
     public ReadOnlySpan<byte> Destination => _destination.Span;
-    /// <summary>Sender.</summary>
+    /// <summary>
+    /// Gets the sender bus name as a byte span.
+    /// </summary>
     public ReadOnlySpan<byte> Sender => _sender.Span;
-    /// <summary>Signature.</summary>
+    /// <summary>
+    /// Gets the signature as a byte span.
+    /// </summary>
     public ReadOnlySpan<byte> Signature => _signature.Span;
 
-    /// <summary>Path Is Set.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the Path header field is present.
+    /// </summary>
     public bool PathIsSet => _path.IsSet;
-    /// <summary>Interface Is Set.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the Interface header field is present.
+    /// </summary>
     public bool InterfaceIsSet => _interface.IsSet;
-    /// <summary>Member Is Set.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the Member header field is present.
+    /// </summary>
     public bool MemberIsSet => _member.IsSet;
-    /// <summary>Error Name Is Set.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the ErrorName header field is present.
+    /// </summary>
     public bool ErrorNameIsSet => _errorName.IsSet;
-    /// <summary>Destination Is Set.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the Destination header field is present.
+    /// </summary>
     public bool DestinationIsSet => _destination.IsSet;
-    /// <summary>Sender Is Set.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the Sender header field is present.
+    /// </summary>
     public bool SenderIsSet => _sender.IsSet;
-    /// <summary>Signature Is Set.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the Signature header field is present.
+    /// </summary>
     public bool SignatureIsSet => _signature.IsSet;
 
     struct HeaderBuffer
@@ -125,7 +184,9 @@ public sealed class Message
         public bool IsSet => _length != -1;
     }
 
-    /// <summary>Get Body Reader.</summary>
+    /// <summary>
+    /// Gets a <see cref="Reader"/> for reading the message body.
+    /// </summary>
     public Reader GetBodyReader() => new Reader(IsBigEndian, _body, _handles, UnixFdCount);
 
     internal Message(MessagePool messagePool, Sequence<byte> sequence)
@@ -135,8 +196,25 @@ public sealed class Message
         ClearHeaders();
     }
 
+    internal void IncrementRef()
+    {
+        Debug.Assert(_refCount > 0);
+        Interlocked.Increment(ref _refCount);
+    }
+
+    internal void DecrementRef()
+    {
+        Debug.Assert(_refCount > 0);
+        if (Interlocked.Decrement(ref _refCount) == 0)
+        {
+            _refCount = 1;
+            ReturnToPool();
+        }
+    }
+
     internal void ReturnToPool()
     {
+        Debug.Assert(_refCount == 1);
         _data.Reset();
         ClearHeaders();
         _handles?.Dispose();
@@ -186,6 +264,11 @@ public sealed class Message
         headerFieldLength = (uint)ProtocolConstants.Align((int)headerFieldLength, ProtocolConstants.StructAlignment);
 
         long totalLength = seqReader.Consumed + headerFieldLength + bodyLength;
+
+        if (totalLength > ProtocolConstants.MaxMessageLength)
+        {
+            throw new DBusReadException($"Message length {totalLength} exceeds the D-Bus maximum of {ProtocolConstants.MaxMessageLength} bytes.");
+        }
 
         if (sequence.Length < totalLength)
         {
@@ -266,7 +349,8 @@ public sealed class Message
                     {
                         if (handles is null || UnixFdCount > handles.Count)
                         {
-                            throw new ProtocolException("Received less handles than UNIX_FDS.");
+                            // Throw DBusReadException just as we would when trying to read one of these handles which is out of range.
+                            throw new DBusReadException("Received less handles than UNIX_FDS.");
                         }
                         if (_handles is null)
                         {
@@ -276,7 +360,9 @@ public sealed class Message
                     }
                     break;
                 default:
-                    throw new NotSupportedException();
+                    // Header fields with an unknown or unexpected field code must be ignored, though again they must still be well-formed.
+                    _ = reader.ReadVariantValue(sig);
+                    break;
             }
         }
         reader.AlignStruct();

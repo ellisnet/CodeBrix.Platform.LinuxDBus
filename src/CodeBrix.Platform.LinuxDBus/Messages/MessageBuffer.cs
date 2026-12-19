@@ -14,7 +14,10 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
-/// <summary>Message Buffer.</summary>
+
+/// <summary>
+/// Represents a buffer containing a serialized D-Bus message.
+/// </summary>
 public sealed class MessageBuffer
 {
     private readonly MessageBufferPool _messagePool;
@@ -26,6 +29,7 @@ public sealed class MessageBuffer
     internal MessageFlags MessageFlags { get; private set; }
 
     internal UnixFdCollection Handles { get; private set; }
+    internal string DestinationOwnerIdentifier { get; set; }
 
     internal MessageBuffer(MessageBufferPool messagePool, Sequence<byte> sequence)
     {
@@ -33,8 +37,9 @@ public sealed class MessageBuffer
         _data = sequence;
     }
 
-    internal void Init(uint serial, MessageFlags flags, UnixFdCollection handles)
+    internal void Init(string destinationOwner, uint serial, MessageFlags flags, UnixFdCollection handles)
     {
+        DestinationOwnerIdentifier = destinationOwner;
         Serial = serial;
         MessageFlags = flags;
         Handles = handles;
@@ -51,6 +56,7 @@ public sealed class MessageBuffer
         _data.Reset();
         Handles?.Dispose();
         Handles = null;
+        DestinationOwnerIdentifier = null;
         _messagePool.Return(this);
     }
 

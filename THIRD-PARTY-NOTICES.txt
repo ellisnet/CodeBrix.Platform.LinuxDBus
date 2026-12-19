@@ -2,8 +2,8 @@ THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
 
 CodeBrix.Platform.LinuxDBus is a low-level D-Bus protocol library for
 Linux, ported from the upstream `Tmds.DBus.Protocol` NuGet package
-(version 0.21.3) to a .NET 10 target and the CodeBrix family's coding
-conventions. Substantially all of the source code (and all of the test
+(version 0.95.2, with the older API of version 0.21.3 kept alongside it)
+to a .NET 10 target and the CodeBrix family's coding conventions. Substantially all of the source code (and all of the test
 code) in this repository is derived from that upstream project and is
 redistributed here under its original MIT License.
 
@@ -26,14 +26,17 @@ https://github.com/ellisnet/CodeBrix.Platform.LinuxDBus/issues
 
     Upstream project:  Tmds.DBus
     Source:            https://github.com/tmds/Tmds.DBus
-    Version / tag:     rel/0.21.3
+    Version / tag:     rel/0.95.2 (current API); the legacy API that
+                       upstream removed after rel/0.92.0 and rel/0.21.3
+                       was restored from those tags
     License:           MIT
     Copyright:         Copyright 2006 Alp Toker <alp@atoker.com>
                        Copyright 2010 Other Contributors
                        Copyright 2016 Tom Deseyn <tom.deseyn@gmail.com>
 
-    Security:          This port is taken from the rel/0.21.3 tag,
-                       which includes the fixes for advisory
+    Security:          This port is taken from the rel/0.95.2 tag,
+                       which (like rel/0.21.3 before it) includes the
+                       fixes for advisory
                        GHSA-xrw6-gwf8-vvr9 / CVE-2026-39959 (High,
                        CVSS 7.1). The three fixed attack vectors are:
                        signal-sender spoofing (malicious peers
@@ -47,6 +50,10 @@ https://github.com/ellisnet/CodeBrix.Platform.LinuxDBus/issues
     tests/CodeBrix.Platform.LinuxDBus.Tests/ is derived from its
     counterpart in src/Tmds.DBus.Protocol/ or
     test/Tmds.DBus.Protocol.Tests/ of the upstream repository at the
+    rel/0.95.2 tag, with the legacy types and members that upstream
+    removed in its commits d51b7f3 and bacc7fb restored from the parent
+    revisions of those commits. The test files under
+    tests/CodeBrix.Platform.LinuxDBus.Tests/Legacy/ are derived from the
     rel/0.21.3 tag. Each ported file carries a
     `//was previously: Tmds.DBus.Protocol[.*];` provenance comment on
     its `namespace` line.
@@ -54,13 +61,28 @@ https://github.com/ellisnet/CodeBrix.Platform.LinuxDBus/issues
     Modifications made during the port:
     * Renamed the root namespace from `Tmds.DBus.Protocol` to
       `CodeBrix.Platform.LinuxDBus` and split the source into sub-
-      namespaces (Messages, Reading, Writing, Types, Exceptions,
-      Enumerations, Internal).
+      folders (Messages, Reading, Writing, Types, Exceptions,
+      Enumerations, Internal) that share that one namespace.
+    * Kept the legacy (pre-0.93) API beside the current one, marked
+      `[Obsolete]`, so code written against older upstream releases
+      keeps compiling: restored the removed legacy types and members,
+      threw the legacy exception subtypes (leaving the four exception
+      types that upstream seals unsealed for that), made legacy
+      `(Exception, T, ...)` observer callbacks opt in to
+      connection-failure notifications, gave legacy `IMethodHandler`
+      implementations the default introspection reply, kept
+      `MethodContext.Connection` and `VariantValue.GetObjectPath()` on
+      their 0.95.2 types (with implicit conversions to the legacy
+      types), and added a one-argument `ReplyIntrospectXml` overload
+      and the 0.21.3 `AddMatchAsync` overload on `DBusConnection`.
+    * Cast two `new VariantValue(...)` calls to `IList<byte>`: under
+      C# 14 span conversions they are otherwise ambiguous with the
+      `Signature` overload (upstream compiles with C# 13).
     * Narrowed the target framework from
       `netstandard2.0;netstandard2.1;net6.0;net8.0` to `net10.0` only,
       and stripped every `#if NETSTANDARD2_0 / NETSTANDARD2_1 / NET6_0 /
-      NET7_0 / NETFRAMEWORK` conditional-compile branch that is always
-      false on .NET 10. Live branches were kept verbatim; the removed
+      NET7_0 / NETFRAMEWORK` (and every other target-framework)
+      conditional-compile branch to the branch that is live on .NET 10. Live branches were kept verbatim; the removed
       branches included the entire `Netstandard2_0Extensions.cs`,
       `Netstandard2_1Extensions.cs`, and the netstandard-only portions
       of the `Polyfill/` folder.
@@ -70,12 +92,13 @@ https://github.com/ellisnet/CodeBrix.Platform.LinuxDBus/issues
     * Removed `<Nullable>enable</Nullable>` and stripped every `?`
       annotation on reference types and every null-forgiveness `!`
       operator (the CodeBrix family has nullable reference types off).
-    * Ported tests from xUnit (v2) to xUnit v3 and replaced
-      `Assert.*(...)` calls with SilverAssertions fluent
-      `.Should()...` calls where practical. Added
-      `TestContext.Current.CancellationToken` on cancellable awaits.
-    * Added XML doc comments on every public and protected member so
-      that `<GenerateDocumentationFile>true</GenerateDocumentationFile>`
+    * Ported tests to xUnit v3 (the rel/0.95.2 tests already use it),
+      added `TestContext.Current.CancellationToken` on cancellable
+      calls, gated the tests that need `dbus-daemon` or `libc` to
+      Linux hosts, and removed duplicate `[InlineData]` rows.
+    * Kept upstream's XML doc comments, and added doc comments to the
+      restored legacy members, so that
+      `<GenerateDocumentationFile>true</GenerateDocumentationFile>`
       compiles cleanly (CS1591-free).
     * Removed the `SignAssembly` / `AssemblyOriginatorKeyFile` /
       `PublicSign` properties and the embedded `sign.snk` resource;

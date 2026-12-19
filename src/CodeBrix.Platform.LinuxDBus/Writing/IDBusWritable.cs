@@ -14,9 +14,15 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
-/// <summary>ID Bus Writable.</summary>
+
+/// <summary>
+/// Internal interface that enables serializing composite types.
+/// </summary>
 public interface IDBusWritable
 {
-    /// <summary>Write To.</summary>
+    /// <summary>
+    /// Writes this instance to the specified message writer.
+    /// </summary>
+    /// <param name="writer">The message writer to write to.</param>
     void WriteTo(ref MessageWriter writer);
 }

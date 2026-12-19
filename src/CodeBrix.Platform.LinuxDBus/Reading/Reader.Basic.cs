@@ -14,73 +14,92 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
 public ref partial struct Reader
 {
-    /// <summary>Read Byte.</summary>
+    /// <summary>
+    /// Reads a byte value.
+    /// </summary>
     public byte ReadByte()
     {
         if (!_reader.TryRead(out byte b))
         {
-            ThrowHelper.ThrowIndexOutOfRange();
+            ThrowHelper.ThrowReaderUnexpectedEndOfData();
         }
         return b;
     }
 
-    /// <summary>Read Bool.</summary>
+    /// <summary>
+    /// Reads a boolean value.
+    /// </summary>
     public bool ReadBool()
     {
         return ReadInt32() != 0;
     }
 
-    /// <summary>Read U Int16.</summary>
+    /// <summary>
+    /// Reads an unsigned 16-bit integer.
+    /// </summary>
     public ushort ReadUInt16()
         => (ushort)ReadInt16();
 
-    /// <summary>Read Int16.</summary>
+    /// <summary>
+    /// Reads a signed 16-bit integer.
+    /// </summary>
     public short ReadInt16()
     {
         AlignReader(alignment: 2);
         bool dataRead = _isBigEndian ? _reader.TryReadBigEndian(out short rv) : _reader.TryReadLittleEndian(out rv);
         if (!dataRead)
         {
-            ThrowHelper.ThrowIndexOutOfRange();
+            ThrowHelper.ThrowReaderUnexpectedEndOfData();
         }
         return rv;
     }
 
-    /// <summary>Read U Int32.</summary>
+    /// <summary>
+    /// Reads an unsigned 32-bit integer.
+    /// </summary>
     public uint ReadUInt32()
         => (uint)ReadInt32();
 
-    /// <summary>Read Int32.</summary>
+    /// <summary>
+    /// Reads a signed 32-bit integer.
+    /// </summary>
     public int ReadInt32()
     {
         AlignReader(alignment: 4);
         bool dataRead = _isBigEndian ? _reader.TryReadBigEndian(out int rv) : _reader.TryReadLittleEndian(out rv);
         if (!dataRead)
         {
-            ThrowHelper.ThrowIndexOutOfRange();
+            ThrowHelper.ThrowReaderUnexpectedEndOfData();
         }
         return rv;
     }
 
-    /// <summary>Read U Int64.</summary>
+    /// <summary>
+    /// Reads an unsigned 64-bit integer.
+    /// </summary>
     public ulong ReadUInt64()
         => (ulong)ReadInt64();
 
-    /// <summary>Read Int64.</summary>
+    /// <summary>
+    /// Reads a signed 64-bit integer.
+    /// </summary>
     public long ReadInt64()
     {
         AlignReader(alignment: 8);
         bool dataRead = _isBigEndian ? _reader.TryReadBigEndian(out long rv) : _reader.TryReadLittleEndian(out rv);
         if (!dataRead)
         {
-            ThrowHelper.ThrowIndexOutOfRange();
+            ThrowHelper.ThrowReaderUnexpectedEndOfData();
         }
         return rv;
     }
 
-    /// <summary>Read Double.</summary>
+    /// <summary>
+    /// Reads a double.
+    /// </summary>
     public unsafe double ReadDouble()
     {
         double value;
@@ -88,18 +107,25 @@ public ref partial struct Reader
         return value;
     }
 
-    /// <summary>Read Signature.</summary>
+    /// <summary>
+    /// Reads a signature.
+    /// </summary>
     public Signature ReadSignature()
         => new Signature(ReadSignatureAsSpan());
 
-    /// <summary>Read Signature As Span.</summary>
+    /// <summary>
+    /// Reads a signature as a byte span.
+    /// </summary>
     public ReadOnlySpan<byte> ReadSignatureAsSpan()
     {
         int length = ReadByte();
         return ReadSpan(length);
     }
 
-    /// <summary>Read Signature.</summary>
+    /// <summary>
+    /// Reads and validates a signature matches the expected value.
+    /// </summary>
+    /// <param name="expected">The expected signature string.</param>
     public void ReadSignature(string expected)
     {
         ReadOnlySpan<byte> signature = ReadSignatureAsSpan();
@@ -116,33 +142,54 @@ public ref partial struct Reader
         }
     }
 
-    /// <summary>Read Signature.</summary>
+    /// <summary>
+    /// Reads and validates a signature matches the expected value.
+    /// </summary>
+    /// <param name="expected">The expected signature.</param>
     public void ReadSignature(ReadOnlySpan<byte> expected)
     {
         ReadOnlySpan<byte> signature = ReadSignatureAsSpan();
         if (!signature.SequenceEqual(expected))
         {
-            ThrowHelper.ThrowUnexpectedSignature(signature, Encoding.UTF8.GetString(expected));
+            ThrowHelper.ThrowUnexpectedSignature(signature, ThrowHelper.SignatureToStringNoThrow(expected));
         }
     }
 
-    /// <summary>Read Object Path As Span.</summary>
+    /// <summary>
+    /// Reads an object path as a byte span.
+    /// </summary>
     public ReadOnlySpan<byte> ReadObjectPathAsSpan() => ReadSpan();
 
-    /// <summary>Read Object Path.</summary>
+    /// <summary>
+    /// Reads an object path.
+    /// </summary>
     public ObjectPath ReadObjectPath() => new ObjectPath(ReadString());
 
-    /// <summary>Read Object Path As String.</summary>
+    /// <summary>
+    /// Reads an object path as a string.
+    /// </summary>
     public string ReadObjectPathAsString() => ReadString();
 
-    /// <summary>Read String As Span.</summary>
+    /// <summary>
+    /// Reads a string as a byte span.
+    /// </summary>
     public ReadOnlySpan<byte> ReadStringAsSpan() => ReadSpan();
 
-    /// <summary>Read String.</summary>
-    public string ReadString() => Encoding.UTF8.GetString(ReadSpan());
+    /// <summary>
+    /// Reads a string.
+    /// </summary>
+    public string ReadString()
+    {
+        return DecodeUTF8(ReadSpan());
+    }
 
-    /// <summary>Read Signature As String.</summary>
-    public string ReadSignatureAsString() => Encoding.UTF8.GetString(ReadSignatureAsSpan());
+    /// <summary>
+    /// Reads a signature as a string.
+    /// </summary>
+    public string ReadSignatureAsString()
+    {
+        return DecodeUTF8(ReadSignatureAsSpan());
+    }
 
     private ReadOnlySpan<byte> ReadSpan()
     {
@@ -153,7 +200,7 @@ public ref partial struct Reader
     private ReadOnlySpan<byte> ReadSpan(int length)
     {
         var span = _reader.UnreadSpan;
-        if (span.Length >= length)
+        if (span.Length > length)
         {
             _reader.Advance(length + 1);
             return span.Slice(0, length);
@@ -163,13 +210,26 @@ public ref partial struct Reader
             var buffer = new byte[length];
             if (!_reader.TryCopyTo(buffer))
             {
-                ThrowHelper.ThrowIndexOutOfRange();
+                ThrowHelper.ThrowReaderUnexpectedEndOfData();
             }
-            _reader.Advance(length + 1);
+            _reader.Advance(length);
+            if (!_reader.TryRead(out byte _))
+            {
+                ThrowHelper.ThrowReaderUnexpectedEndOfData();
+            }
             return new ReadOnlySpan<byte>(buffer);
         }
     }
 
     private bool ReverseEndianness
         => BitConverter.IsLittleEndian != !_isBigEndian;
+
+    private static string DecodeUTF8(ReadOnlySpan<byte> bytes)
+    {
+        if (!System.Text.Unicode.Utf8.IsValid(bytes))
+        {
+            ThrowHelper.ThrowReaderInvalidUTF8();
+        }
+        return Encoding.UTF8.GetString(bytes);
+    }
 }

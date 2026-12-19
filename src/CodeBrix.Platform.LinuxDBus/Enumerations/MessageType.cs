@@ -14,15 +14,26 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
-/// <summary>Message Type.</summary>
+
+/// <summary>
+/// Represents the type of a D-Bus message.
+/// </summary>
 public enum MessageType : byte
 {
-    /// <summary>Method Call.</summary>
+    /// <summary>
+    /// A method call message.
+    /// </summary>
     MethodCall = 1,
-    /// <summary>Method Return.</summary>
+    /// <summary>
+    /// A method return message containing the result of a method call.
+    /// </summary>
     MethodReturn = 2,
-    /// <summary>Error.</summary>
+    /// <summary>
+    /// An error message indicating a method call failure.
+    /// </summary>
     Error = 3,
-    /// <summary>Signal.</summary>
+    /// <summary>
+    /// A signal emission.
+    /// </summary>
     Signal = 4
 }

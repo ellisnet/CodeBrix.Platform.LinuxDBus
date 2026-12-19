@@ -14,10 +14,11 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
 interface IMethodHandlerDictionary
 {
-    void AddMethodHandlers(IReadOnlyList<IMethodHandler> methodHandlers);
-    void AddMethodHandler(IMethodHandler methodHandler);
+    void AddMethodHandlers(IReadOnlyList<IPathMethodHandler> methodHandlers);
+    void AddMethodHandler(IPathMethodHandler methodHandler);
     void RemoveMethodHandler(string path);
     void RemoveMethodHandlers(IEnumerable<string> paths);
 }

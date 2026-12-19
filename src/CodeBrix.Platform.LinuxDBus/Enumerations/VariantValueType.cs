@@ -14,43 +14,82 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
-/// <summary>Variant Value Type.</summary>
+
+/// <summary>
+/// Type of value stored in a <see cref="VariantValue"/>.
+/// </summary>
 public enum VariantValueType : byte
 {
-    /// <summary>Invalid.</summary>
+    /// <summary>
+    /// Invalid or unknown type.
+    /// </summary>
     Invalid = 0,
-    /// <summary>Byte.</summary>
+    /// <summary>
+    /// Unsigned 8-bit integer.
+    /// </summary>
     Byte = DBusType.Byte,
-    /// <summary>Bool.</summary>
+    /// <summary>
+    /// Boolean.
+    /// </summary>
     Bool = DBusType.Bool,
-    /// <summary>Int16.</summary>
+    /// <summary>
+    /// Signed 16-bit integer.
+    /// </summary>
     Int16 = DBusType.Int16,
-    /// <summary>U Int16.</summary>
+    /// <summary>
+    /// Unsigned 16-bit integer.
+    /// </summary>
     UInt16 = DBusType.UInt16,
-    /// <summary>Int32.</summary>
+    /// <summary>
+    /// Signed 32-bit integer.
+    /// </summary>
     Int32 = DBusType.Int32,
-    /// <summary>U Int32.</summary>
+    /// <summary>
+    /// Unsigned 32-bit integer.
+    /// </summary>
     UInt32 = DBusType.UInt32,
-    /// <summary>Int64.</summary>
+    /// <summary>
+    /// Signed 64-bit integer.
+    /// </summary>
     Int64 = DBusType.Int64,
-    /// <summary>U Int64.</summary>
+    /// <summary>
+    /// Unsigned 64-bit integer.
+    /// </summary>
     UInt64 = DBusType.UInt64,
-    /// <summary>Double.</summary>
+    /// <summary>
+    /// Double-precision floating point.
+    /// </summary>
     Double = DBusType.Double,
-    /// <summary>String.</summary>
+    /// <summary>
+    /// String.
+    /// </summary>
     String = DBusType.String,
-    /// <summary>Object Path.</summary>
+    /// <summary>
+    /// D-Bus object path.
+    /// </summary>
     ObjectPath = DBusType.ObjectPath,
-    /// <summary>Signature.</summary>
+    /// <summary>
+    /// D-Bus type signature.
+    /// </summary>
     Signature = DBusType.Signature,
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Array.
+    /// </summary>
     Array = DBusType.Array,
-    /// <summary>Struct.</summary>
+    /// <summary>
+    /// Struct.
+    /// </summary>
     Struct = DBusType.Struct,
-    /// <summary>Dictionary.</summary>
-    Dictionary = DBusType.DictEntry,
-    /// <summary>Unix Fd.</summary>
-    UnixFd = DBusType.UnixFd,
-    /// <summary>Variant.</summary>
+    /// <summary>
+    /// Nested variant value.
+    /// </summary>
     Variant = DBusType.Variant,
+    /// <summary>
+    /// Dictionary.
+    /// </summary>
+    Dictionary = DBusType.DictEntry,
+    /// <summary>
+    /// File descriptor.
+    /// </summary>
+    UnixFd = DBusType.UnixFd,
 }

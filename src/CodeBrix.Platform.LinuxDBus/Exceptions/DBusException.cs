@@ -14,20 +14,29 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
-/// <summary>D Bus Exception.</summary>
-public class DBusException : Exception
+
+/// <summary>
+/// Exception representing a D-Bus error reply to a method call.
+/// </summary>
+[Obsolete("Use DBusErrorReplyException instead.")] // When removing, make this a base of DBusExceptionBase and mark that class as Obsolete.
+public class DBusException : DBusErrorReplyException
 {
-    /// <summary>Initializes a new instance.</summary>
+    /// <summary>
+    /// Initializes a new instance of the DBusException class.
+    /// </summary>
+    /// <param name="errorName">The error name.</param>
+    /// <param name="errorMessage">The error message.</param>
     public DBusException(string errorName, string errorMessage) :
-        base($"{errorName}: {errorMessage}")
-    {
-        ErrorName = errorName;
-        ErrorMessage = errorMessage;
-    }
+        base(errorName, errorMessage)
+    { }
 
-    /// <summary>Error Name.</summary>
-    public string ErrorName { get; }
+    /// <summary>
+    /// Gets the error name.
+    /// </summary>
+    public new string ErrorName => base.ErrorName;
 
-    /// <summary>Error Message.</summary>
-    public string ErrorMessage { get; }
+    /// <summary>
+    /// Gets the error message.
+    /// </summary>
+    public new string ErrorMessage => base.ErrorMessage;
 }

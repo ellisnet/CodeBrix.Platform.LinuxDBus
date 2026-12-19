@@ -13,8 +13,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using Nerdbank.Streams;
 
-#pragma warning disable CS0618 // Variant is internally used despite being [Obsolete] in Release
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
+#pragma warning disable CS0618 // the library uses its own [Obsolete] legacy API, kept for 0.21.3 compatibility
+
 public ref partial struct MessageWriter
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -14,7 +14,10 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
-/// <summary>Disposable Message.</summary>
+
+/// <summary>
+/// Represents a D-Bus message that must be disposed.
+/// </summary>
 public struct DisposableMessage : IDisposable
 {
     private Message _message;
@@ -22,11 +25,15 @@ public struct DisposableMessage : IDisposable
     internal DisposableMessage(Message message)
         => _message = message;
 
-    /// <summary>Message.</summary>
+    /// <summary>
+    /// Gets the underlying message.
+    /// </summary>
     public Message Message
         => _message ?? throw new ObjectDisposedException(typeof(Message).FullName);
 
-    /// <summary>Dispose.</summary>
+    /// <summary>
+    /// Disposes the message.
+    /// </summary>
     public void Dispose()
     {
         _message?.ReturnToPool();

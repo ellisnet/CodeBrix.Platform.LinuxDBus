@@ -14,9 +14,18 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
 public ref partial struct MessageWriter
 {
-    /// <summary>Write Method Call Header.</summary>
+    /// <summary>
+    /// Writes a method call message header.
+    /// </summary>
+    /// <param name="destination">The destination bus name.</param>
+    /// <param name="path">The object path.</param>
+    /// <param name="interface">The interface name.</param>
+    /// <param name="member">The method name.</param>
+    /// <param name="signature">The method signature.</param>
+    /// <param name="flags">Message flags.</param>
     public void WriteMethodCallHeader(
         string destination = null,
         string path = null,
@@ -51,13 +60,7 @@ public ref partial struct MessageWriter
             WriteVariantString(member);
         }
 
-        // Destination.
-        if (destination is not null)
-        {
-            WriteStructureStart();
-            WriteByte((byte)MessageHeader.Destination);
-            WriteVariantString(destination);
-        }
+        WriteDestinationHeader(destination);
 
         // Signature.
         if (signature is not null)
@@ -70,7 +73,12 @@ public ref partial struct MessageWriter
         WriteHeaderEnd(start);
     }
 
-    /// <summary>Write Method Return Header.</summary>
+    /// <summary>
+    /// Writes a method return message header.
+    /// </summary>
+    /// <param name="replySerial">The serial number of the method call being replied to.</param>
+    /// <param name="destination">The destination.</param>
+    /// <param name="signature">The body signature.</param>
     public void WriteMethodReturnHeader(
         uint replySerial,
         ReadOnlySpan<byte> destination = default,
@@ -102,7 +110,13 @@ public ref partial struct MessageWriter
         WriteHeaderEnd(start);
     }
 
-    /// <summary>Write Error.</summary>
+    /// <summary>
+    /// Writes an error message header and optional error message.
+    /// </summary>
+    /// <param name="replySerial">The serial number of the method call being replied to.</param>
+    /// <param name="destination">The destination name.</param>
+    /// <param name="errorName">The error name.</param>
+    /// <param name="errorMsg">The error message.</param>
     public void WriteError(
         uint replySerial,
         ReadOnlySpan<byte> destination = default,
@@ -148,7 +162,14 @@ public ref partial struct MessageWriter
         }
     }
 
-    /// <summary>Write Signal Header.</summary>
+    /// <summary>
+    /// Writes a signal message header.
+    /// </summary>
+    /// <param name="destination">The destination name.</param>
+    /// <param name="path">The object path.</param>
+    /// <param name="interface">The interface name.</param>
+    /// <param name="member">The signal name.</param>
+    /// <param name="signature">The body signature.</param>
     public void WriteSignalHeader(
         string destination = null,
         string path = null,
@@ -182,13 +203,7 @@ public ref partial struct MessageWriter
             WriteVariantString(member);
         }
 
-        // Destination.
-        if (destination is not null)
-        {
-            WriteStructureStart();
-            WriteByte((byte)MessageHeader.Destination);
-            WriteVariantString(destination);
-        }
+        WriteDestinationHeader(destination);
 
         // Signature.
         if (signature is not null)
@@ -199,6 +214,22 @@ public ref partial struct MessageWriter
         }
 
         WriteHeaderEnd(start);
+    }
+
+    private void WriteDestinationHeader(string destination)
+    {
+        if (destination is not null)
+        {
+            WriteStructureStart();
+            WriteByte((byte)MessageHeader.Destination);
+            ReadOnlySpan<char> msgDestination = destination.AsSpan();
+            if (BusName.TrySplitOwnerIdentifier(msgDestination, out ReadOnlySpan<char> uniqueId, out _))
+            {
+                DestinationOwner = destination;
+                msgDestination = uniqueId;
+            }
+            WriteVariantString(msgDestination);
+        }
     }
 
     private void WriteHeaderEnd(ArrayStart start)

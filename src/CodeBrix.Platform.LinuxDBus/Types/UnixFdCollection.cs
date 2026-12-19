@@ -1,7 +1,7 @@
-using System.Collections;
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -15,20 +15,21 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
 sealed class UnixFdCollection : IReadOnlyList<SafeHandle>, IDisposable
 {
     private IntPtr InvalidRawHandle => new IntPtr(-1);
+    private static SkipSafeHandle _skipSafeHandle;
 
     private readonly List<(SafeHandle Handle, bool CanRead)> _handles;
     private readonly List<(IntPtr RawHandle, bool CanRead)> _rawHandles;
 
     // The gate guards someone removing handles while the UnixFdCollection gets disposed by the message.
     // We don't need to lock it while adding handles, or reading them to send them.
-    private readonly object _gate;
     private bool _disposed;
     private bool _handlesReffed;
 
-    internal object SyncObject => _gate;
+    internal object SyncObject { get; }
 
     internal bool IsRawHandleCollection => _rawHandles is not null;
 
@@ -36,11 +37,11 @@ sealed class UnixFdCollection : IReadOnlyList<SafeHandle>, IDisposable
     {
         if (isRawHandleCollection)
         {
-            _gate = _rawHandles = new();
+            SyncObject = _rawHandles = new();
         }
         else
         {
-            _gate = _handles = new();
+            SyncObject = _handles = new();
         }
     }
 
@@ -63,23 +64,27 @@ sealed class UnixFdCollection : IReadOnlyList<SafeHandle>, IDisposable
     public int Count => _rawHandles is not null ? _rawHandles.Count : _handles.Count;
 
     // Used to get the file descriptors to send them over the socket.
-    public SafeHandle this[int index] => _handles![index].Handle;
+    public SafeHandle this[int index] => _handles[index].Handle;
 
     // We remain responsible for disposing the handle.
     public IntPtr ReadHandleRaw(int index)
     {
-        lock (_gate)
+        lock (SyncObject)
         {
             if (_disposed)
             {
                 ThrowDisposed();
+            }
+            if (index < 0 || index >= Count)
+            {
+                ThrowHelper.ThrowReaderNoFileHandle();
             }
             if (_rawHandles is not null)
             {
                 (IntPtr rawHandle, bool CanRead) = _rawHandles[index];
                 if (!CanRead)
                 {
-                    ThrowHandleAlreadyRead();
+                    ThrowHelper.ThrowHandleAlreadyRead();
                 }
                 // Handle can no longer be read, but we are still responible for disposing it.
                 _rawHandles[index] = (rawHandle, false);
@@ -88,21 +93,16 @@ sealed class UnixFdCollection : IReadOnlyList<SafeHandle>, IDisposable
             else
             {
                 Debug.Assert(_handles is not null);
-                (SafeHandle handle, bool CanRead) = _handles![index];
+                (SafeHandle handle, bool CanRead) = _handles[index];
                 if (!CanRead)
                 {
-                    ThrowHandleAlreadyRead();
+                    ThrowHelper.ThrowHandleAlreadyRead();
                 }
                 // Handle can no longer be read, but we are still responible for disposing it.
                 _handles[index] = (handle, false);
                 return handle.DangerousGetHandle();
             }
         }
-    }
-
-    private void ThrowHandleAlreadyRead()
-    {
-        throw new InvalidOperationException("The handle was already read.");
     }
 
     private void ThrowDisposed()
@@ -116,18 +116,26 @@ sealed class UnixFdCollection : IReadOnlyList<SafeHandle>, IDisposable
     // The caller of this method owns the handle and is responsible for Disposing it.
     internal T ReadHandleGeneric<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)]T>(int index)
     {
-        lock (_gate)
+        lock (SyncObject)
         {
             if (_disposed)
             {
                 ThrowDisposed();
             }
+            if (index < 0 || index >= Count)
+            {
+                ThrowHelper.ThrowReaderNoFileHandle();
+            }
             if (_rawHandles is not null)
             {
                 (IntPtr rawHandle, bool CanRead) = _rawHandles[index];
+                if (typeof(T) == typeof(SkipSafeHandle))
+                {
+                    return ReturnSkipSafeHandle<T>();
+                }
                 if (!CanRead)
                 {
-                    ThrowHandleAlreadyRead();
+                    ThrowHelper.ThrowHandleAlreadyRead();
                 }
                 SafeHandle handle = (Activator.CreateInstance<T>() as SafeHandle);
                 Marshal.InitHandle(handle, rawHandle);
@@ -137,10 +145,14 @@ sealed class UnixFdCollection : IReadOnlyList<SafeHandle>, IDisposable
             else
             {
                 Debug.Assert(_handles is not null);
-                (SafeHandle handle, bool CanRead) = _handles![index];
+                (SafeHandle handle, bool CanRead) = _handles[index];
+                if (typeof(T) == typeof(SkipSafeHandle))
+                {
+                    return ReturnSkipSafeHandle<T>();
+                }
                 if (!CanRead)
                 {
-                    ThrowHandleAlreadyRead();
+                    ThrowHelper.ThrowHandleAlreadyRead();
                 }
                 if (handle is not T)
                 {
@@ -149,6 +161,16 @@ sealed class UnixFdCollection : IReadOnlyList<SafeHandle>, IDisposable
                 _handles[index] = (null, false);
                 return (T)(object)handle;
             }
+        }
+
+        static THandle ReturnSkipSafeHandle<THandle>()
+        {
+            if (_skipSafeHandle is null)
+            {
+                _skipSafeHandle = new SkipSafeHandle();
+                _skipSafeHandle.Dispose();
+            }
+            return (THandle)(object)_skipSafeHandle;
         }
     }
 
@@ -164,7 +186,7 @@ sealed class UnixFdCollection : IReadOnlyList<SafeHandle>, IDisposable
 
     public void Dispose()
     {
-        lock (_gate)
+        lock (SyncObject)
         {
             if (_disposed)
             {
@@ -180,7 +202,7 @@ sealed class UnixFdCollection : IReadOnlyList<SafeHandle>, IDisposable
 
     internal void RefHandles()
     {
-        lock (_gate)
+        lock (SyncObject)
         {
             if (_disposed)
             {
@@ -215,7 +237,7 @@ sealed class UnixFdCollection : IReadOnlyList<SafeHandle>, IDisposable
 
     internal int DangerousGetHandle(int i)
     {
-        Debug.Assert(Monitor.IsEntered(_gate));
+        Debug.Assert(Monitor.IsEntered(SyncObject));
         if (!_handlesReffed)
         {
             throw new InvalidOperationException("Trying to send an unreffed handle.");
@@ -294,7 +316,7 @@ sealed class UnixFdCollection : IReadOnlyList<SafeHandle>, IDisposable
         {
             for (int i = 0; i < count; i++)
             {
-                handles._rawHandles.Add(_rawHandles![i]);
+                handles._rawHandles.Add(_rawHandles[i]);
             }
             _rawHandles.RemoveRange(0, count);
         }
@@ -302,9 +324,10 @@ sealed class UnixFdCollection : IReadOnlyList<SafeHandle>, IDisposable
         {
             for (int i = 0; i < count; i++)
             {
-                handles._handles.Add(_handles![i]);
+                handles._handles.Add(_handles[i]);
             }
             _handles.RemoveRange(0, count);
         }
     }
+
 }

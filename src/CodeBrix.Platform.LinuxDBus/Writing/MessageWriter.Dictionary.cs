@@ -14,37 +14,52 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
 // Using obsolete generic write members
 #pragma warning disable CS0618
 
 public ref partial struct MessageWriter
 {
-    /// <summary>Write Dictionary Start.</summary>
+    /// <summary>
+    /// Writes the start of a dictionary.
+    /// </summary>
+    /// <returns>An <see cref="ArrayStart"/> token to pass to <see cref="WriteDictionaryEnd"/>.</returns>
     public ArrayStart WriteDictionaryStart()
         => WriteArrayStart(ProtocolConstants.StructAlignment);
 
-    /// <summary>Write Dictionary End.</summary>
+    /// <summary>
+    /// Writes the end of a dictionary.
+    /// </summary>
+    /// <param name="start">The <see cref="ArrayStart"/> token returned by <see cref="WriteDictionaryStart"/>.</param>
     public void WriteDictionaryEnd(ArrayStart start)
         => WriteArrayEnd(start);
 
-    /// <summary>Write Dictionary Entry Start.</summary>
+    /// <summary>
+    /// Writes the start of a dictionary entry.
+    /// </summary>
     public void WriteDictionaryEntryStart()
         => WriteStructureStart();
 
-    // Write method for the common 'a{sv}' type.
-    /// <summary>Write Dictionary.</summary>
+    /// <summary>
+    /// Writes a dictionary with string keys and variant values.
+    /// </summary>
+    /// <param name="value">The dictionary entries to write.</param>
     [UnconditionalSuppressMessage("ReflectionAnalysis", "IL2026")] // It's safe to call WriteDictionary with these types.
     public void WriteDictionary(IEnumerable<KeyValuePair<string, VariantValue>> value)
         => WriteDictionary<string, VariantValue>(value);
 
-    // Write method for the common 'a{sv}' type.
-    /// <summary>Write Dictionary.</summary>
+    /// <summary>
+    /// Writes a dictionary with string keys and variant values.
+    /// </summary>
+    /// <param name="value">The dictionary entries to write.</param>
     [UnconditionalSuppressMessage("ReflectionAnalysis", "IL2026")] // It's safe to call WriteDictionary with these types.
     public void WriteDictionary(KeyValuePair<string, VariantValue>[] value)
         => WriteDictionary<string, VariantValue>(value);
 
-    // Write method for the common 'a{sv}' type.
-    /// <summary>Write Dictionary.</summary>
+    /// <summary>
+    /// Writes a dictionary with string keys and variant values.
+    /// </summary>
+    /// <param name="value">The dictionary to write.</param>
     [UnconditionalSuppressMessage("ReflectionAnalysis", "IL2026")] // It's safe to call WriteDictionary with these types.
     public void WriteDictionary(Dictionary<string, VariantValue> value)
         => WriteDictionary<string, VariantValue>(value);

@@ -30,7 +30,8 @@ REPOSITORY LAYOUT
 =================
 
     CodeBrix.Platform.LinuxDBus.slnx    solution. The Solution Items folder
-                                        carries .gitignore, AGENT-README.txt,
+                                        carries .gitattributes, .gitignore,
+                                        AGENT-README.txt,
                                         EXTRAS-README.txt, global.json,
                                         icon-codebrix-128.png, LICENSE,
                                         MAINTAINER-README.txt,
@@ -50,6 +51,7 @@ REPOSITORY LAYOUT
     README-INDEX.txt                    map of the README files
     global.json                         selects the Microsoft.Testing.Platform
                                         test runner; pins no SDK version
+    .gitattributes                      LF line endings on every platform
 
 There are no samples, tools or demo applications in this repository.
 
@@ -60,11 +62,14 @@ namespace — the sub-folders are for readability only, and MUST NOT be turned
 into sub-namespaces (the flat namespace is what keeps the public API shape
 compatible with the upstream library):
 
-    (root)          Connection (partial: Connection.cs, Connection.DBus.cs),
+    (root)          DBusConnection (partial: DBusConnection.cs,
+                    DBusConnection.DBus.cs, ExceptionContext.cs),
+                    DBusAddress, DBusConnectionOptions, IPathMethodHandler,
+                    MethodContext, Notification, NameOwnerWatcher,
+                    DBusService, DBusObject; the legacy Connection,
                     Address, ConnectionOptions, ClientConnectionOptions,
-                    ClientSetupResult, IMethodHandler,
-                    IMethodHandlerDictionary, MethodContext,
-                    InternalsVisibleTo.cs
+                    ClientSetupResult, IMethodHandler;
+                    IMethodHandlerDictionary, InternalsVisibleTo.cs
 
     Messages/       Message, MessageBuffer, MessageBufferPool, MessagePool,
                     MessageStream, IMessageStream, DisposableMessage,
@@ -80,16 +85,22 @@ compatible with the upstream library):
     Types/          Array, Dict, Struct, ObjectPath, Signature, Variant,
                     VariantValue, VariantValueConverter, VariantExtensions,
                     IVariantValueConvertable, UnixFdCollection,
-                    CloseSafeHandle
+                    CloseSafeHandle, SkipSafeHandle
 
     Enumerations/   DBusType, MessageFlags, MessageType, ObserverFlags,
-                    VariantValueType
+                    VariantValueType, NotificationType, RequestNameOptions,
+                    RequestNameReply, ReleaseNameReply
 
-    Exceptions/     ActionException, ConnectException, DBusException,
-                    DisconnectedException, ProtocolException
+    Exceptions/     the DBus*Exception hierarchy (DBusExceptionBase and
+                    its subclasses), ObserverDisposedException,
+                    ObserverHandler; the legacy ActionException,
+                    ConnectException, DBusException, DisconnectedException,
+                    ProtocolException
 
-    Internal/       AddressReader, Constants, DBusConnection,
-                    DBusEnvironment, IntrospectionXml, MatchRule,
+    Internal/       AddressReader, BusName, Constants, InnerConnection
+                    (the transport and dispatch engine behind
+                    DBusConnection), DBusEnvironment, IntrospectionXml,
+                    MatchRule,
                     NetExtensions, PathNodeDictionary, PlatformDetection,
                     ProtocolConstants, SocketExtensions,
                     StringBuilderExtensions, ThrowHelper, TypeModel, and
@@ -99,13 +110,14 @@ compatible with the upstream library):
 
 Note that folder placement does not track accessibility: `MatchRule` and
 `IntrospectionXml` live under Internal/ but are PUBLIC types, while
-`UnixFdCollection` and `CloseSafeHandle` live under Types/ but are internal.
+`UnixFdCollection` and `CloseSafeHandle` live under Types/, and
+`ObserverDisposedException` under Exceptions/, but are internal.
 Check the declaration, not the folder, before documenting anything as public
 surface.
 
 `src/CodeBrix.Platform.LinuxDBus/InternalsVisibleTo.cs` grants
 `CodeBrix.Platform.LinuxDBus.Tests` access to internals; the tests rely on
-it (for example `Connection.Connect(IMessageStream)` and the paired
+it (for example `DBusConnection.Connect(IMessageStream)` and the paired
 in-memory streams).
 
 
@@ -148,19 +160,38 @@ Coverage areas:
   - VariantValue construction, typed retrieval and round-trips across every
     D-Bus wire type
   - Reader and MessageWriter round-trips, big-endian and little-endian
-  - Signature parsing and validation (SignatureReader)
-  - PathNodeDictionary behaviour (the object-path tree used for dispatch)
+  - Signature parsing and validation (SignatureReader, TypeModel)
+  - PathNodeDictionary behaviour (the object-path tree used for dispatch,
+    including handlers for child paths)
   - IntrospectionXml generation
-  - Connection lifecycle over the in-memory PairedConnection pair
+  - Connection lifecycle over the in-memory PairedConnection pair, observer
+    notifications, method handlers and MessageStream framing
+  - DBusConnectionOptions.OnException / ExceptionContext
+  - Name ownership (ServiceNameTests) and NameOwnerWatcher
   - End-to-end transport tests (unix, unix-abstract, tcp) against a real
     `dbus-daemon` subprocess
   - SignalOwnerTests: the signal-sender verification fix, end to end
 
+TWO SUITES IN ONE PROJECT. The test files in the project folder are the
+upstream rel/0.95.2 suite (which also covers the legacy API that upstream
+still tested before removing it). The files under `Legacy/` (namespace
+`CodeBrix.Platform.LinuxDBus.Tests.Legacy`) are this repository's earlier
+rel/0.21.3-era suite, kept as a compatibility check: they exercise the
+legacy API exactly as code written against Tmds.DBus.Protocol 0.21.3 uses
+it, and must keep passing. Their differences from the old suite are
+deliberate and commented: the internal-only PathNodeDictionaryTests were
+dropped (the upstream ones cover the new dispatch tree), PairedConnection
+pairs streams through `DBusConnection.Connect` and hands out the
+`AsConnection()` wrapper, reading past the end of a body expects
+`DBusReadException`, and one introspection expectation follows the 0.92+
+output (no base interfaces on an interface-less leaf node).
+
 HOST REQUIREMENTS AND SKIP GATES
 --------------------------------
 Tests that need a Linux-only resource — the `dbus-daemon` subprocess
-(TransportTests, most SignalOwnerTests) or `libc` for Unix file descriptors
-(ReaderTests.ReadHandle, ReaderTests.ReadHandleRaw, VariantValueTests.UnixFd)
+(TransportTests, ServiceNameTests, NameOwnerWatcherTests, most
+SignalOwnerTests) or `libc` for Unix file descriptors (the handle tests in
+ReaderTests, VariantValueTests, WriterTests and MessageStreamTests)
 — are gated with xUnit v3's conditional-skip attributes:
 
     [Fact(Skip = "Requires Linux (dbus-daemon executable).",
@@ -240,9 +271,12 @@ PROVENANCE AND VENDORED SOURCES
 ===============================
 
 CodeBrix.Platform.LinuxDBus is a port of the upstream Tmds.DBus.Protocol
-library at tag `rel/0.21.3` (https://github.com/tmds/Tmds.DBus), MIT
+library at tag `rel/0.95.2` (https://github.com/tmds/Tmds.DBus), MIT
 licensed, by Tom Deseyn and contributors, building on earlier work by Alp
-Toker and others. Every ported .cs file in src/ and tests/ carries a
+Toker and others, WITH THE LEGACY API KEPT: everything a consumer of the
+previous port (upstream `rel/0.21.3`) could use still compiles and works,
+marked `[Obsolete]` where upstream deprecated or removed it. See THE
+LEGACY-COMPATIBILITY LAYER below. Every ported .cs file in src/ and tests/ carries a
 `//was previously: Tmds.DBus.Protocol...;` provenance comment on its
 `namespace` line, and the full attribution (including the reproduced
 upstream license text) is in THIRD-PARTY-NOTICES.txt.
@@ -253,13 +287,13 @@ deliberately left in its original `Nerdbank.Streams` namespace. Do not
 rename it and do not move it into the library namespace — the `using
 Nerdbank.Streams;` directives across the source depend on it.
 
-WHY 0.21.3 SPECIFICALLY — THE SECURITY FIXES
---------------------------------------------
+THE SECURITY FIXES
+------------------
 Upstream 0.21.2 is flagged on nuget.org as having a known high-severity
 vulnerability; 0.21.3 carries the fixes for advisory GHSA-xrw6-gwf8-vvr9 /
-CVE-2026-39959 (High, CVSS 7.1). This port is taken from the patched tag.
-The three attack vectors that were fixed, and how the fix works in this
-source tree:
+CVE-2026-39959 (High, CVSS 7.1), and every later upstream release
+(including rel/0.95.2, which this port is taken from) keeps them. The three
+attack vectors that were fixed, and how the fix works in this source tree:
 
   1. SIGNAL-SENDER SPOOFING. Before the fix, a subscription to a signal from
      (say) "org.freedesktop.NetworkManager" delivered ANY signal whose
@@ -268,7 +302,7 @@ source tree:
      well-known name to its current unique-name owner via `GetNameOwner`,
      watches `NameOwnerChanged` with an associated match, tracks the owner
      in the connection's name-owner map, and delivers a signal only when the
-     actual unique-name sender matches. See `DBusConnection
+     actual unique-name sender matches. See `InnerConnection
      .AddWatcherUserAsync` and the SenderName bookkeeping around it.
 
   2. UNIX FILE-DESCRIPTOR RESOURCE EXHAUSTION AND FD SPILLOVER. The D-Bus
@@ -286,14 +320,60 @@ source tree:
      message body — or any throw inside a user AddMatch callback — could
      escape to the SynchronizationContext and take down the host process.
      The fix wraps every AddMatch reader/handler invocation in try/catch and
-     routes the exception through the private `Disconnect(ex)` helper, so
-     the connection dies but the process does not. ConnectionTests
-     .ObserverExceptionInValueReaderDisposesObserver,
-     .ObserverExceptionInValueHandlerDisposesObserver and
-     .HandlerExceptionDisconnectsConnection pin that behaviour.
+     routes the exception through `InnerConnection.HandleException`, which
+     (unless `DBusConnectionOptions.OnException` says otherwise, or the
+     observer opted in to `EmitOnReaderFailed`) disconnects the connection,
+     so the connection dies but the process does not.
+     ConnectionTests.ObserverExceptionInValueReaderDisposesObserver,
+     .ObserverExceptionInValueHandlerDisconnectsConnection and
+     .HandlerExceptionDisconnectsConnection pin that behaviour, as do the
+     same-named tests in Legacy/ConnectionTests for the legacy API.
 
 DO NOT REVERT ANY OF THE ABOVE while merging upstream changes, and do not
 re-base this port onto a pre-0.21.3 upstream snapshot.
+
+THE LEGACY-COMPATIBILITY LAYER
+------------------------------
+Upstream 0.93 removed the legacy API that 0.92 still carried as
+`[Obsolete]` (commit bacc7fb: Connection, Address, IMethodHandler, the
+options/exception/ActionException types and SignatureReader's public
+surface), and 0.92 had already removed the 0.21 Variant family (commit
+d51b7f3). This port keeps both. It was produced from an upstream branch
+on rel/0.95.2 with those two commits reverted and the conflicts resolved
+in favour of 0.95.2 behaviour, plus these deliberate decisions:
+
+  - Where 0.21.3 and 0.95.2 give the same member a different type, the
+    0.95.2 type wins and an implicit conversion bridges old code:
+    `MethodContext.Connection` returns `DBusConnection` (implicit
+    `DBusConnection` -> `Connection`), and `VariantValue.GetObjectPath()`
+    returns `ObjectPath` (implicit `ObjectPath` -> `string`). Those are the
+    only two such members.
+  - The library throws the legacy exception types (DisconnectedException,
+    ConnectException, DBusException, ProtocolException), which derive from
+    the current ones, so both generations of `catch` block match. That is
+    why DBusConnectFailedException, DBusConnectionClosedException,
+    DBusErrorReplyException and DBusUnexpectedValueException are NOT
+    sealed here although upstream seals them.
+  - Legacy `(Exception, T, object, object)` observer callbacks always get
+    connection-failure notifications (`ObserverFlags.EmitOnConnectionFailed`
+    is added for them in the one legacy `AddMatchAsync` overload that all
+    the legacy overloads funnel into), as they did before that flag existed.
+  - A legacy `IMethodHandler` that leaves an Introspect call unanswered gets
+    the default introspection reply (`IMethodHandler.Adapter`).
+  - Added for binary compatibility: `MethodContext.ReplyIntrospectXml`
+    with one argument, and the 0.21.3 `AddMatchAsync` overload (the one
+    with the trailing `bool subscribe`) on `DBusConnection`.
+
+The public API is checked as a SUPERSET: every 0.21.3 member and every
+0.95.2 member exists (modulo the two type changes and the unsealed
+exceptions). Re-check it after any upstream merge by dumping both upstream
+packages' public APIs and this assembly's, and comparing them.
+
+Behaviour that intentionally follows 0.95.2 rather than 0.21.3: reading
+past the end of a body throws DBusReadException (not
+IndexOutOfRangeException); a leaf node with no interfaces introspects as an
+empty `<node>`; callbacks run through `SynchronizationContext.Post`; the
+stricter wire-format limits.
 
 PORTING NOTES — WHAT WAS CHANGED FROM UPSTREAM
 ----------------------------------------------
@@ -316,21 +396,24 @@ PORTING NOTES — WHAT WAS CHANGED FROM UPSTREAM
 
   4. `<Nullable>enable</Nullable>` removed; every `?` annotation on a
      reference type and every null-forgiveness `!` operator stripped.
-     Value-type `Nullable<T>` (`int?`, `MessageType?`) is preserved.
+     Value-type `Nullable<T>` (`int?`, `MessageType?`) is preserved. The
+     reliable way to find them all: build with nullable disabled and remove
+     the `?` at every CS8632 location, repeating until none are left.
 
-  5. Tests ported from xUnit v2 to xUnit v3, with SilverAssertions added.
-     `SkippableFact` / `SkippableTheory` / `SkipTestException` were replaced
-     by xUnit v3's built-in skip support (`Assert.Skip(...)` and the
-     conditional-skip attributes), and the upstream `XunitSkip/` folder was
-     dropped. `TestContext.Current.CancellationToken` is threaded through
-     every cancellable call inside tests.
+  5. Tests on xUnit v3 (upstream's suite already is), with SilverAssertions
+     referenced. Tests that need `dbus-daemon` or `libc` carry the
+     PlatformGate skip attributes; `TestContext.Current.CancellationToken`
+     is threaded through every cancellable call (xUnit1051 — `dotnet format
+     analyzers --diagnostics xUnit1051` applies xUnit's own fix); duplicate
+     `[InlineData]` rows (xUnit1025) are removed.
 
   6. `<GenerateDocumentationFile>true</GenerateDocumentationFile>` enabled;
      every public and protected-on-unsealed member carries an XML doc
-     comment. MANY SUMMARIES ARE FIRST-PASS AND AUTO-DERIVED FROM THE MEMBER
-     NAME ("Call Method Async.") — they are intentionally simple and are the
-     obvious target for a hand-editing pass. Improving them is welcome;
-     removing them is not.
+     comment. Upstream documents its own API, and those comments are kept.
+     The restored legacy members carry the comments of the previous port,
+     MANY OF WHICH ARE FIRST-PASS AND AUTO-DERIVED FROM THE MEMBER NAME
+     ("Call Method Async.") — improving them is welcome; removing them is
+     not.
 
   7. `SignAssembly`, `AssemblyOriginatorKeyFile`, `PublicSign` and the
      embedded `sign.snk` resource removed. This port is NOT strong-name
@@ -339,11 +422,26 @@ PORTING NOTES — WHAT WAS CHANGED FROM UPSTREAM
   8. Source split into the disk sub-folders listed under REPOSITORY LAYOUT,
      while keeping the single flat namespace.
 
+  9. The legacy-compatibility layer described above, and the per-file
+     `#pragma warning disable CS0618` in every library and test file that
+     uses the `[Obsolete]` legacy API (the library itself throws and wraps
+     its legacy types; `<NoWarn>` is forbidden).
+
+ 10. Two `new VariantValue(...)` calls cast their `byte[]` argument to
+     `IList<byte>`: C# 14's span conversions make the `Signature` overload
+     applicable too, and upstream compiles with C# 13. Both carry a
+     `//was previously:` note. Fully qualified upstream names
+     (`Tmds.DBus.Protocol.X`, `Protocol.X`) are rewritten to
+     `LinuxDBus.X`.
+
 MERGING FUTURE UPSTREAM CHANGES
 -------------------------------
-Diff the upstream tag against `rel/0.21.3`, then re-apply items 1-8 to the
+Diff the upstream tag against `rel/0.95.2`, then re-apply items 1-10 to the
 changed files. Keep the flat namespace, keep NRT off, keep the provenance
-comments, and add the skip gates to any new Linux-only test.
+comments, keep the legacy-compatibility layer (and re-run the API superset
+check and the Legacy/ suite), and add the skip gates to any new Linux-only
+test. A local clone of the upstream repository is useful for this; the
+port is not tied to any particular location for it.
 
 
 CODING CONVENTIONS
@@ -377,22 +475,22 @@ CODING CONVENTIONS
 NOTES
 =====
 
-  - The public surface is small (about forty public types) and mirrors the
-    upstream API shape deliberately. Renaming a public type or changing a
+  - The public surface mirrors the upstream API shape deliberately (both
+    the current and the legacy generation). Renaming a public type or changing a
     signature breaks drop-in compatibility for consumers migrating off the
     upstream package — treat the public surface as frozen unless there is a
     specific reason.
   - Several types look public but are not: `UnixFdCollection`,
     `CloseSafeHandle`, `VariantValueConverter`, `IMessageStream` (and the
     `MessageReceivedHandler<T>` delegate nested inside it),
-    `IMethodHandlerDictionary`, `AddressParser` and its nested
+    `IMethodHandlerDictionary`, `InnerConnection`, `BusName`,
+    `ObserverDisposedException`, `AddressParser` and its nested
     `AddressEntry`. Verify the declaration before adding anything to the
     consumer documentation.
-  - `Variant`, `Signature(string)` and `VariantValue.GetObjectPath()` are
-    marked `[Obsolete]` upstream and remain so here. `Variant` is obsolete
-    only in non-DEBUG builds (`#if !DEBUG`), which is why several source
-    files carry `#pragma warning disable CS0618` — that pragma is
-    load-bearing, do not remove it.
+  - The legacy API is `[Obsolete]`. `Variant` is obsolete only in non-DEBUG
+    builds (`#if !DEBUG`), so a file can be warning-free in Debug and warn
+    in Release — build both. The `#pragma warning disable CS0618` lines are
+    load-bearing; do not remove them.
   - README.md, LICENSE, THIRD-PARTY-NOTICES.txt, the icon and the eight
     AI-agent pointer files (AGENTS.md, CLAUDE.md, .clinerules, .cursorrules,
     .cursor/rules/agent-readme.mdc, .windsurfrules,

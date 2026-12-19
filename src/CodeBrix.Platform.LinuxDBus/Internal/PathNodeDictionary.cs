@@ -14,13 +14,14 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
 sealed class PathNode
 {
     // _childNames is null when there are no child names
     // a string if there is a single child name
     // a List<string> List<string>.Count child names
     private object _childNames;
-    public IMethodHandler MethodHandler;
+    public IPathMethodHandler MethodHandler;
     public PathNode Parent { get; set; }
 
     public int ChildNameCount =>
@@ -67,23 +68,21 @@ sealed class PathNode
         }
     }
 
-    public void CopyChildNamesTo(MethodContext methodContext)
+    public void SetIntrospectChildNames(MethodContext methodContext)
     {
-        Debug.Assert(methodContext.IntrospectChildNameList is null || methodContext.IntrospectChildNameList.Count == 0);
+        Debug.Assert(methodContext.IntrospectChildNames is null);
 
         if (_childNames is null)
         {
-            return;
+            methodContext.IntrospectChildNames = null;
         }
-
-        methodContext.IntrospectChildNameList ??= new();
-        if (_childNames is string s)
+        else if (_childNames is string s)
         {
-            methodContext.IntrospectChildNameList.Add(s);
+            methodContext.IntrospectChildNames = new[] { s };
         }
         else
         {
-            methodContext.IntrospectChildNameList.AddRange((List<string>)_childNames);
+            methodContext.IntrospectChildNames = ((List<string>)_childNames).ToArray();
         }
     }
 }
@@ -92,8 +91,76 @@ sealed class PathNodeDictionary : IMethodHandlerDictionary
 {
     private readonly Dictionary<string, PathNode> _dictionary = new();
 
-    public bool TryGetValue(string path, [NotNullWhen(true)]out PathNode pathNode)
-        => _dictionary.TryGetValue(path, out pathNode);
+    public void TryGetValue(string path, out IPathMethodHandler handler, out PathNode pathNode)
+    {
+        if (path is null)
+        {
+            handler = null;
+            pathNode = null;
+            return;
+        }
+
+        if (_dictionary.TryGetValue(path, out pathNode))
+        {
+            handler = pathNode.MethodHandler;
+            if (handler is not null)
+            {
+                return;
+            }
+        }
+
+        handler = FindTreeHandler(path);
+    }
+
+    private IPathMethodHandler FindTreeHandler(string path)
+    {
+        if (!IsValidPath(path))
+        {
+            return null;
+        }
+
+        if (TryFindTreeHandler("/".AsSpan(), out IPathMethodHandler handler))
+        {
+            return handler;
+        }
+
+        ReadOnlySpan<char> pathSpan = path.AsSpan();
+        int pos = 1;
+        while (true)
+        {
+            int nextSlash = pathSpan.Slice(pos).IndexOf('/');
+            if (nextSlash == -1)
+            {
+                break;
+            }
+            pos += nextSlash;
+            ReadOnlySpan<char> ancestorPath = pathSpan.Slice(0, pos);
+            if (TryFindTreeHandler(ancestorPath, out handler))
+            {
+                return handler;
+            }
+
+            pos++;
+        }
+
+        return null;
+
+        bool TryFindTreeHandler(ReadOnlySpan<char> path, out IPathMethodHandler handler)
+        {
+            handler = null;
+            var lookup = _dictionary.GetAlternateLookup<ReadOnlySpan<char>>();
+            if (!lookup.TryGetValue(path, out PathNode node))
+            {
+                return true; // Dead end, there's no handler.
+            }
+            if (node.MethodHandler is null || node.MethodHandler.HandlesChildPaths == false)
+            {
+                return false;
+            }
+            handler = node.MethodHandler;
+            return true;
+        }
+    }
 
     // For tests:
     public PathNode this[string path]
@@ -101,7 +168,7 @@ sealed class PathNodeDictionary : IMethodHandlerDictionary
     public int Count
         => _dictionary.Count;
 
-    public void AddMethodHandlers(IReadOnlyList<IMethodHandler> methodHandlers)
+    public void AddMethodHandlers(IReadOnlyList<IPathMethodHandler> methodHandlers)
     {
         if (methodHandlers is null)
         {
@@ -113,7 +180,7 @@ sealed class PathNodeDictionary : IMethodHandlerDictionary
         {
             for (int i = 0; i < methodHandlers.Count; i++)
             {
-                IMethodHandler methodHandler = methodHandlers[i] ?? throw new ArgumentNullException("methodHandler");
+                IPathMethodHandler methodHandler = methodHandlers[i] ?? throw new ArgumentNullException("methodHandler");
 
                 AddMethodHandler(methodHandler);
 
@@ -129,24 +196,24 @@ sealed class PathNodeDictionary : IMethodHandlerDictionary
     }
 
 
-    private PathNode GetOrCreateNode(string path)
+    private (PathNode, bool exists) GetOrCreateNode(string path)
     {
         ref PathNode node = ref CollectionsMarshal.GetValueRefOrAddDefault(_dictionary, path, out bool exists);
         if (exists)
         {
-            return node;
+            return (node, true);
         }
         PathNode newNode = new PathNode();
         node = newNode;
         string parentPath = GetParentPath(path);
         if (parentPath is not null)
         {
-            PathNode parent = GetOrCreateNode(parentPath);
+            (PathNode parent, _) = GetOrCreateNode(parentPath);
             newNode.Parent = parent;
             parent.AddChildName(GetChildName(path));
         }
 
-        return newNode;
+        return (newNode, false);
     }
 
     private static string GetParentPath(string path)
@@ -171,44 +238,11 @@ sealed class PathNodeDictionary : IMethodHandlerDictionary
         return path.Substring(index + 1);
     }
 
-    private void RemoveMethodHandlers(IReadOnlyList<IMethodHandler> methodHandlers, int count)
+    private void RemoveMethodHandlers(IReadOnlyList<IPathMethodHandler> methodHandlers, int count)
     {
-        // We start by (optimistically) removing all nodes (assuming they form a tree that is pruned).
-        // If there are nodes that are still needed to serve as parent nodes, we'll add them back at the end.
-        (string Path, PathNode Node)[] nodes = new (string, PathNode)[count];
-        int j = 0;
         for (int i = 0; i < count; i++)
         {
-            string path = methodHandlers[i].Path;
-            if (_dictionary.Remove(path, out PathNode node))
-            {
-                nodes[j++] = (path, node);
-                node.MethodHandler = null;
-            }
-        }
-        count = j; j = 0;
-        
-        // Reverse sort by path length to remove leaves before parents.
-        Array.Sort(nodes, 0, count, RemoveKeyComparerInstance);
-        for (int i = 0; i < count; i++)
-        {
-            var node = nodes[i];
-            if (node.Node.ChildNameCount == 0)
-            {
-                RemoveFromParent(node.Path, node.Node);
-            }
-            else
-            {
-                nodes[j++] = node;
-            }
-        }
-        count = j; j = 0;
-
-        // Add back the nodes that serve as parent nodes.
-        for (int i = 0; i < count; i++)
-        {
-            var node = nodes[i];
-            _dictionary[node.Path] = node.Node;
+            RemoveMethodHandler(methodHandlers[i].Path);
         }
     }
 
@@ -222,18 +256,14 @@ sealed class PathNodeDictionary : IMethodHandlerDictionary
         Debug.Assert(parent.ChildNameCount >= 1, "node is expected to be a known child");
         if (parent.ChildNameCount == 1) // We're the only child.
         {
-            if (parent.MethodHandler is not null)
-            {
-                // Parent is still needed for the MethodHandler.
-                parent.ClearChildNames();
-            }
-            else
+            parent.ClearChildNames();
+            if (parent.MethodHandler is null)
             {
                 // Parent is no longer needed.
                 string parentPath = GetParentPath(path);
                 Debug.Assert(parentPath is not null);
-                _dictionary.Remove(parentPath, out PathNode parentNode);
-                Debug.Assert(parentNode is not null);
+                bool removed = _dictionary.Remove(parentPath, out PathNode parentNode);
+                Debug.Assert(removed);
                 RemoveFromParent(parentPath, parentNode);
             }
         }
@@ -244,23 +274,40 @@ sealed class PathNodeDictionary : IMethodHandlerDictionary
         }
     }
 
-    public void AddMethodHandler(IMethodHandler methodHandler)
+    private bool IsValidPath(string path)
+    {
+        return path.Length > 0 && path[0] == '/' && path.IndexOf("//", StringComparison.Ordinal) == -1;
+    }
+
+    public void AddMethodHandler(IPathMethodHandler methodHandler)
     {
         string path = methodHandler.Path ?? throw new ArgumentNullException(nameof(methodHandler.Path));
 
         // Validate the path starts with '/' and has no empty sections.
         // GetParentPath relies on this.
-        if (path[0] != '/' || path.IndexOf("//", StringComparison.Ordinal) != -1)
+        if (!IsValidPath(path))
         {
             throw new FormatException($"The path '{path}' is not valid.");
         }
 
-        PathNode node = GetOrCreateNode(path);
+        IPathMethodHandler ancestorTreeHandler = FindTreeHandler(path);
+        if (ancestorTreeHandler is not null)
+        {
+            throw new InvalidOperationException($"A method handler is already registered which handles '{path}' as a child path.");
+        }
+
+        (PathNode node, bool exists) = GetOrCreateNode(path);
 
         if (node.MethodHandler is not null)
         {
             throw new InvalidOperationException($"A method handler is already registered for the path '{path}'.");
         }
+
+        if (methodHandler.HandlesChildPaths && exists)
+        {
+            throw new InvalidOperationException($"A method handler is already registered for a child path of '{path}'.");
+        }
+
         node.MethodHandler = methodHandler;
     }
 
@@ -295,13 +342,5 @@ sealed class PathNodeDictionary : IMethodHandlerDictionary
         {
             RemoveMethodHandler(path);
         }
-    }
-
-    private static readonly RemoveKeyComparer RemoveKeyComparerInstance = new();
-
-    sealed class RemoveKeyComparer : IComparer<(string Path, PathNode Node)>
-    {
-        public int Compare((string Path, PathNode Node) x, (string Path, PathNode Node) y)
-            => x.Path.Length - y.Path.Length;
     }
 }

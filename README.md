@@ -27,7 +27,7 @@ XML documentation (IntelliSense) ships alongside the assembly. The package bring
 * Subscribing to D-Bus signals via `MatchRule` / `AddMatchAsync`
 * Registering method handlers to expose D-Bus objects
 * Reading and writing every D-Bus wire-level type: basic types, arrays, dictionaries, structs, variants, object paths, signatures, and Unix file descriptors
-* Safe variant handling via `VariantValue` / `Variant`
+* Safe variant handling via `VariantValue`
 * Generating D-Bus introspection XML from registered object paths
 
 ## Sample Code
@@ -43,7 +43,7 @@ public static class ListNamesExample
 {
     public static async Task RunAsync()
     {
-        using var connection = new Connection(Address.Session!);
+        using var connection = new DBusConnection(DBusAddress.Session);
         await connection.ConnectAsync();
 
         // The generic overload returns the reply, decoded by the reader you pass in.
@@ -59,13 +59,13 @@ public static class ListNamesExample
     }
 
     // MessageWriter is a ref struct, so build the message in a non-async helper.
-    private static MessageBuffer CreateMessage(Connection connection)
+    private static MessageBuffer CreateMessage(DBusConnection connection)
     {
         using var writer = connection.GetMessageWriter();
         writer.WriteMethodCallHeader(
-            destination: Connection.DBusServiceName,
-            path:        Connection.DBusObjectPath,
-            @interface:  Connection.DBusInterface,
+            destination: "org.freedesktop.DBus",
+            path:        "/org/freedesktop/DBus",
+            @interface:  "org.freedesktop.DBus",
             member:      "ListNames");
         return writer.CreateMessage();
     }

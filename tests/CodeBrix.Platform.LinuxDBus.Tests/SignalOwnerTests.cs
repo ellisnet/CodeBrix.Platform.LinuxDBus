@@ -4,67 +4,10 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
-using System.Buffers;
-using System.Buffers.Binary;
-using System.Diagnostics.CodeAnalysis;
-using System.IO;
-using System.Linq;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using System.Text;
-using Nerdbank.Streams;
 
-namespace CodeBrix.Platform.LinuxDBus.Tests; //was previously: CodeBrix.Platform.LinuxDBus.Tests;
-// Extension methods providing RequestNameAsync/ReleaseNameAsync for tests.
-// These APIs are not part of the Connection public API in this version.
-static class ConnectionNameExtensions
-{
-    [Flags]
-    public enum RequestNameOptions : uint
-    {
-        None = 0,
-        AllowReplacement = 1,
-        ReplaceExisting = 2,
-        DoNotQueue = 4,
-    }
+namespace CodeBrix.Platform.LinuxDBus.Tests; //was previously: Tmds.DBus.Protocol.Tests;
 
-    public static Task RequestNameAsync(this Connection connection, string name, RequestNameOptions options = RequestNameOptions.None)
-    {
-        MessageBuffer message;
-        using (var writer = connection.GetMessageWriter())
-        {
-            writer.WriteMethodCallHeader(
-                destination: "org.freedesktop.DBus",
-                path: "/org/freedesktop/DBus",
-                @interface: "org.freedesktop.DBus",
-                signature: "su",
-                member: "RequestName");
-            writer.WriteString(name);
-            writer.WriteUInt32((uint)options);
-            message = writer.CreateMessage();
-        }
-        return connection.CallMethodAsync(message);
-    }
-
-    public static async Task<bool> ReleaseNameAsync(this Connection connection, string name)
-    {
-        MessageBuffer message;
-        using (var writer = connection.GetMessageWriter())
-        {
-            writer.WriteMethodCallHeader(
-                destination: "org.freedesktop.DBus",
-                path: "/org/freedesktop/DBus",
-                @interface: "org.freedesktop.DBus",
-                signature: "s",
-                member: "ReleaseName");
-            writer.WriteString(name);
-            message = writer.CreateMessage();
-        }
-        uint reply = await connection.CallMethodAsync<uint>(message,
-            (Message m, object s) => m.GetBodyReader().ReadUInt32()).ConfigureAwait(false);
-        return reply == 1; // 1 = Released
-    }
-}
+#pragma warning disable CS0618 // these tests exercise the [Obsolete] legacy API on purpose
 
 public class SignalOwnerTests
 {
@@ -77,12 +20,12 @@ public class SignalOwnerTests
         string wellKnownName = "tmds.Service";
 
         // Service provider
-        using var serviceConnection = new Connection(dbusDaemon.Address);
+        using var serviceConnection = new DBusConnection(dbusDaemon.Address);
         await serviceConnection.ConnectAsync();
-        await serviceConnection.RequestNameAsync(wellKnownName, ConnectionNameExtensions.RequestNameOptions.AllowReplacement);
+        await serviceConnection.RequestNameAsync(wellKnownName, RequestNameOptions.AllowReplacement);
 
         // Client connection
-        using var clientConnection = new Connection(dbusDaemon.Address);
+        using var clientConnection = new DBusConnection(dbusDaemon.Address);
         await clientConnection.ConnectAsync();
 
         // Subscribe to a signal
@@ -145,7 +88,7 @@ public class SignalOwnerTests
         Assert.Single(receivedSignals);
 
         // Another connection spoofs a NameOwnerChanged signal.
-        using var evilConnection = new Connection(dbusDaemon.Address);
+        using var evilConnection = new DBusConnection(dbusDaemon.Address);
         await evilConnection.ConnectAsync();
         using (var writer = evilConnection.GetMessageWriter())
         {
@@ -176,9 +119,9 @@ public class SignalOwnerTests
         Assert.Equal(2, receivedSignals.Count);
 
         // Second service takes over the name legitimately
-        using var service2 = new Connection(dbusDaemon.Address);
+        using var service2 = new DBusConnection(dbusDaemon.Address);
         await service2.ConnectAsync();
-        await service2.RequestNameAsync(wellKnownName, ConnectionNameExtensions.RequestNameOptions.ReplaceExisting);
+        await service2.RequestNameAsync(wellKnownName, RequestNameOptions.ReplaceExisting);
 
         // The client receives the NameOwnerChanged from the message bus.
         await nameOwnerChangedSemaphore.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
@@ -205,7 +148,7 @@ public class SignalOwnerTests
         // Verify the complete list of received signals (release prevented signal5)
         Assert.Equal(new[] { "signal1", "signal2", "signal3" }, receivedSignals);
 
-        static void SendSignal(Connection conn, string message)
+        static void SendSignal(DBusConnection conn, string message)
         {
             using var writer = conn.GetMessageWriter();
             writer.WriteSignalHeader(
@@ -225,10 +168,10 @@ public class SignalOwnerTests
         using var dbusDaemon = new DBusDaemon();
         await dbusDaemon.StartAsync();
 
-        using var clientConnection = new Connection(dbusDaemon.Address);
+        using var clientConnection = new DBusConnection(dbusDaemon.Address);
         await clientConnection.ConnectAsync();
 
-        using var serviceConnection = new Connection(dbusDaemon.Address);
+        using var serviceConnection = new DBusConnection(dbusDaemon.Address);
         await serviceConnection.ConnectAsync();
         var serviceUniqueName = serviceConnection.UniqueName;
 
@@ -294,7 +237,7 @@ public class SignalOwnerTests
         using var dbusDaemon = new DBusDaemon();
         await dbusDaemon.StartAsync();
 
-        using var client = new Connection(dbusDaemon.Address);
+        using var client = new DBusConnection(dbusDaemon.Address);
         await client.ConnectAsync();
 
         var signalsReceived = 0;
@@ -348,7 +291,7 @@ public class SignalOwnerTests
         Assert.Equal(methodReturnsBeforeMatch + 1, methodReturnsAfterMatch);
 
         // Request a name to trigger a NameOwnerChanged signal
-        using var otherConn = new Connection(dbusDaemon.Address);
+        using var otherConn = new DBusConnection(dbusDaemon.Address);
         await otherConn.ConnectAsync();
         await otherConn.RequestNameAsync("test.trigger.signal");
         await nameChangeSemaphore.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
@@ -359,7 +302,7 @@ public class SignalOwnerTests
         observer.Dispose();
 
         // Have another connection request a different name (should trigger NameOwnerChanged)
-        using var anotherConn = new Connection(dbusDaemon.Address);
+        using var anotherConn = new DBusConnection(dbusDaemon.Address);
         await anotherConn.ConnectAsync();
         await anotherConn.RequestNameAsync("test.another.signal");
 
@@ -378,7 +321,7 @@ public class SignalOwnerTests
 
         string wellKnownName = "tmds.Service";
 
-        using var clientConnection = new Connection(dbusDaemon.Address);
+        using var clientConnection = new DBusConnection(dbusDaemon.Address);
         await clientConnection.ConnectAsync();
 
         // Subscribe to signals before name is owned
@@ -409,7 +352,7 @@ public class SignalOwnerTests
             null, null, false, ObserverFlags.None);
 
         // Create service and send signal before acquiring name (should not match)
-        using var serviceConnection = new Connection(dbusDaemon.Address);
+        using var serviceConnection = new DBusConnection(dbusDaemon.Address);
         await serviceConnection.ConnectAsync();
         SendSignal(serviceConnection, "signal-before-acquire");
 
@@ -421,7 +364,7 @@ public class SignalOwnerTests
         await semaphore.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.Equal(new[] { "signal-after-acquire" }, receivedSignals);
 
-        static void SendSignal(Connection conn, string message = "signal")
+        static void SendSignal(DBusConnection conn, string message = "signal")
         {
             using var writer = conn.GetMessageWriter();
             writer.WriteSignalHeader(
@@ -442,11 +385,11 @@ public class SignalOwnerTests
         await dbusDaemon.StartAsync();
 
         string wellKnownName = "tmds.Service";
-        using var serviceConnection = new Connection(dbusDaemon.Address);
+        using var serviceConnection = new DBusConnection(dbusDaemon.Address);
         await serviceConnection.ConnectAsync();
         await serviceConnection.RequestNameAsync(wellKnownName);
 
-        using var clientConnection = new Connection(dbusDaemon.Address);
+        using var clientConnection = new DBusConnection(dbusDaemon.Address);
         await clientConnection.ConnectAsync();
 
         // Track MethodReturns so we know how many method calls we made.
@@ -521,6 +464,7 @@ public class SignalOwnerTests
 
         // Add third observer with NoSubscribe
         var signals3 = 0;
+        var semaphore3 = new SemaphoreSlim(0);
         var observer3 = await clientConnection.AddMatchAsync(rule,
             (Message m, object s) => m.GetBodyReader().ReadString(),
             (Exception ex, string msg, object rs, object hs) =>
@@ -528,6 +472,7 @@ public class SignalOwnerTests
                 if (ex == null)
                 {
                     Interlocked.Increment(ref signals3);
+                    semaphore3.Release();
                 }
             },
             null, null, false, ObserverFlags.NoSubscribe);
@@ -540,9 +485,11 @@ public class SignalOwnerTests
         SendSignal(serviceConnection);
         await semaphore1.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         await semaphore2.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await semaphore3.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         Assert.Equal(1, signals1);
         Assert.Equal(1, signals2);
+        Assert.Equal(1, signals3);
 
         // Remove first observer - name owner watch should still exist
         observer1.Dispose();
@@ -552,6 +499,7 @@ public class SignalOwnerTests
 
         SendSignal(serviceConnection);
         await semaphore2.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await semaphore3.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         Assert.Equal(1, signals1); // Unchanged (observer disposed)
         Assert.Equal(2, signals2); // Incremented
@@ -564,6 +512,10 @@ public class SignalOwnerTests
         // Verify NoSubscribe observer received the same signals as regular observers
         Assert.Equal(signals2, signals3);
 
+        // Ensure the daemon has processed the RemoveMatch messages before sending the next signal.
+        // RemoveMatch is sent with NoReplyExpected, so we make a method call to synchronize.
+        Assert.False(await clientConnection.ReleaseNameAsync("com.example.FakeName"));
+
         // Send another signal after all subscribing observers are disposed
         SendSignal(serviceConnection);
         // Make a method call to be sure all signals that came before it are processed.
@@ -574,7 +526,7 @@ public class SignalOwnerTests
         Assert.Equal(2, signals2); // Unchanged (observer disposed)
         Assert.Equal(2, signals3); // Unchanged (observer is NoSubscribe)
 
-        static void SendSignal(Connection conn, string message = "signal")
+        static void SendSignal(DBusConnection conn, string message = "signal")
         {
             using var writer = conn.GetMessageWriter();
             writer.WriteSignalHeader(
@@ -583,6 +535,117 @@ public class SignalOwnerTests
                 member: "TestSignal",
                 signature: "s");
             writer.WriteString(message);
+            var buffer = writer.CreateMessage();
+            conn.TrySendMessage(buffer);
+        }
+    }
+
+    [Fact(Skip = "Requires Linux (dbus-daemon executable).", SkipUnless = nameof(PlatformGate.IsLinux), SkipType = typeof(PlatformGate))]
+    public async Task EmitOnOwnerChanged_DisposesObserverWhenOwnerChanges()
+    {
+        using var dbusDaemon = new DBusDaemon();
+        await dbusDaemon.StartAsync();
+
+        string wellKnownName = "tmds.OwnerChangeService";
+
+        using var serviceConnection = new DBusConnection(dbusDaemon.Address);
+        await serviceConnection.ConnectAsync();
+        await serviceConnection.RequestNameAsync(wellKnownName, RequestNameOptions.AllowReplacement);
+
+        using var clientConnection = new DBusConnection(dbusDaemon.Address);
+        await clientConnection.ConnectAsync();
+
+        var notificationTcs = new TaskCompletionSource<Notification<string>>();
+        var rule = new MatchRule
+        {
+            Type = MessageType.Signal,
+            Sender = wellKnownName,
+            Interface = "com.example.TestInterface",
+            Member = "TestSignal",
+            Path = "/com/example/Object"
+        };
+
+        await clientConnection.AddMatchAsync(rule,
+            reader: (Message m, object s) => m.GetBodyReader().ReadString(),
+            handler: ctx =>
+            {
+                if (ctx.IsCompletion)
+                {
+                    notificationTcs.TrySetResult(ctx);
+                }
+            },
+            emitOnCapturedContext: false,
+            flags: ObserverFlags.EmitOnOwnerChanged);
+
+        // Another connection takes over the name, triggering NameOwnerChanged.
+        using var service2 = new DBusConnection(dbusDaemon.Address);
+        await service2.ConnectAsync();
+        await service2.RequestNameAsync(wellKnownName, RequestNameOptions.ReplaceExisting);
+
+        var notification = await notificationTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.True(notification.IsCompletion);
+        Assert.False(notification.HasValue);
+        Assert.Equal(NotificationType.OwnerChanged, notification.Type);
+    }
+
+    [Fact(Skip = "Requires Linux (dbus-daemon executable).", SkipUnless = nameof(PlatformGate.IsLinux), SkipType = typeof(PlatformGate))]
+    public async Task EmitOnOwnerChanged_NotTriggeredWithoutOwnerChange()
+    {
+        using var dbusDaemon = new DBusDaemon();
+        await dbusDaemon.StartAsync();
+
+        string wellKnownName = "tmds.StableService";
+
+        using var serviceConnection = new DBusConnection(dbusDaemon.Address);
+        await serviceConnection.ConnectAsync();
+        await serviceConnection.RequestNameAsync(wellKnownName);
+
+        using var clientConnection = new DBusConnection(dbusDaemon.Address);
+        await clientConnection.ConnectAsync();
+
+        var signalSemaphore = new SemaphoreSlim(0);
+        var ownerChangedReceived = false;
+        var rule = new MatchRule
+        {
+            Type = MessageType.Signal,
+            Sender = wellKnownName,
+            Interface = "com.example.TestInterface",
+            Member = "TestSignal",
+            Path = "/com/example/Object"
+        };
+
+        await clientConnection.AddMatchAsync(rule,
+            reader: (Message m, object s) => m.GetBodyReader().ReadString(),
+            handler: ctx =>
+            {
+                if (ctx.HasValue)
+                {
+                    signalSemaphore.Release();
+                }
+                if (ctx.IsCompletion)
+                {
+                    ownerChangedReceived = true;
+                }
+            },
+            emitOnCapturedContext: false,
+            flags: ObserverFlags.EmitOnOwnerChanged);
+
+        // Send signal - owner hasn't changed so EmitOnOwnerChanged should not fire.
+        SendSignal(serviceConnection);
+        await signalSemaphore.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.False(ownerChangedReceived);
+
+        static void SendSignal(DBusConnection conn)
+        {
+            using var writer = conn.GetMessageWriter();
+            writer.WriteSignalHeader(
+                path: "/com/example/Object",
+                @interface: "com.example.TestInterface",
+                member: "TestSignal",
+                signature: "s");
+            writer.WriteString("signal");
             var buffer = writer.CreateMessage();
             conn.TrySendMessage(buffer);
         }

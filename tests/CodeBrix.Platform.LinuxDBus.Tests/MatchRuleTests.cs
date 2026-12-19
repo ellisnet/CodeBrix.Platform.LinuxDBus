@@ -1,33 +1,37 @@
+using System.Collections.Generic;
 using Xunit;
 
-namespace CodeBrix.Platform.LinuxDBus.Tests;
+namespace CodeBrix.Platform.LinuxDBus.Tests; //was previously: Tmds.DBus.Protocol.Tests;
 
 public class MatchRuleTests
 {
-    [Fact]
-    public void ToString_emits_the_specification_key_spellings()
+    [Theory, MemberData(nameof(MatchRuleTestData))]
+    public void MatchRule_ToString(MatchRule rule, string expected)
     {
-        //Arrange
-        var rule = new MatchRule
+        Assert.Equal(rule.ToString(), expected);
+    }
+
+    public static IEnumerable<object[]> MatchRuleTestData
+    {
+        get
         {
-            Type = MessageType.Signal,
-            Interface = "org.example.Iface",
-            PathNamespace = "/org/example",
-            Arg0Path = "/org/example/obj",
-            Arg0Namespace = "org.example",
-        };
-
-        //Act
-        string text = rule.ToString();
-
-        //Assert
-        Assert.Contains("type=signal", text);
-        Assert.Contains("interface=org.example.Iface", text);
-        Assert.Contains("path_namespace=/org/example", text);
-        Assert.Contains("arg0path=/org/example/obj", text);
-        Assert.Contains("arg0namespace=org.example", text);
-        Assert.DoesNotContain("pathNamespace", text);
-        Assert.DoesNotContain("arg0Path", text);
-        Assert.DoesNotContain("arg0Namespace", text);
+            yield return new object[]
+            {
+                new MatchRule
+                {
+                    Type = MessageType.Signal,
+                    Sender = "org.freedesktop.DBus",
+                    Interface = "org.freedesktop.DBus",
+                    Member = "NameOwnerChanged",
+                    Path = "/org/freedesktop/DBus",
+                    PathNamespace = "/org/freedesktop/DBus",
+                    Destination = ":1.0",
+                    Arg0 = "org.example.FakeName",
+                    Arg0Path = "/org/example/",
+                    Arg0Namespace = "org.example",
+                },
+                "type=signal,sender=org.freedesktop.DBus,interface=org.freedesktop.DBus,member=NameOwnerChanged,path=/org/freedesktop/DBus,path_namespace=/org/freedesktop/DBus,destination=:1.0,arg0=org.example.FakeName,arg0path=/org/example/,arg0namespace=org.example"
+            };
+        }
     }
 }

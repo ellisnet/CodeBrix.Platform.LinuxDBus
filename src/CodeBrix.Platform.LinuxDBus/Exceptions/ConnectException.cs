@@ -14,14 +14,25 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
-/// <summary>Connect Exception.</summary>
-public class ConnectException : Exception
+
+/// <summary>
+/// Exception thrown when a D-Bus connection cannot be established.
+/// </summary>
+[Obsolete("Use DBusConnectFailedException instead.")]
+public class ConnectException : DBusConnectFailedException
 {
-    /// <summary>Initializes a new instance.</summary>
+    /// <summary>
+    /// Initializes a new instance of the ConnectException class.
+    /// </summary>
+    /// <param name="message">The error message.</param>
     public ConnectException(string message) : base(message)
     { }
 
-    /// <summary>Initializes a new instance.</summary>
+    /// <summary>
+    /// Initializes a new instance of the ConnectException class.
+    /// </summary>
+    /// <param name="message">The error message.</param>
+    /// <param name="innerException">The inner exception that caused this exception.</param>
     public ConnectException(string message, Exception innerException) : base(message, innerException)
     { }
 }

@@ -14,43 +14,82 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
-/// <summary>D Bus Type.</summary>
+
+/// <summary>
+/// D-Bus protocol data types.
+/// </summary>
 public enum DBusType : byte
 {
-    /// <summary>Invalid.</summary>
+    /// <summary>
+    /// Invalid or unknown type.
+    /// </summary>
     Invalid = 0,
-    /// <summary>Byte.</summary>
+    /// <summary>
+    /// Unsigned 8-bit integer.
+    /// </summary>
     Byte = (byte)'y',
-    /// <summary>Bool.</summary>
+    /// <summary>
+    /// Boolean.
+    /// </summary>
     Bool = (byte)'b',
-    /// <summary>Int16.</summary>
+    /// <summary>
+    /// Signed 16-bit integer.
+    /// </summary>
     Int16 = (byte)'n',
-    /// <summary>U Int16.</summary>
+    /// <summary>
+    /// Unsigned 16-bit integer.
+    /// </summary>
     UInt16 = (byte)'q',
-    /// <summary>Int32.</summary>
+    /// <summary>
+    /// Signed 32-bit integer.
+    /// </summary>
     Int32 = (byte)'i',
-    /// <summary>U Int32.</summary>
+    /// <summary>
+    /// Unsigned 32-bit integer.
+    /// </summary>
     UInt32 = (byte)'u',
-    /// <summary>Int64.</summary>
+    /// <summary>
+    /// Signed 64-bit integer.
+    /// </summary>
     Int64 = (byte)'x',
-    /// <summary>U Int64.</summary>
+    /// <summary>
+    /// Unsigned 64-bit integer.
+    /// </summary>
     UInt64 = (byte)'t',
-    /// <summary>Double.</summary>
+    /// <summary>
+    /// Double-precision floating point.
+    /// </summary>
     Double = (byte)'d',
-    /// <summary>String.</summary>
+    /// <summary>
+    /// String.
+    /// </summary>
     String = (byte)'s',
-    /// <summary>Object Path.</summary>
+    /// <summary>
+    /// D-Bus object path.
+    /// </summary>
     ObjectPath = (byte)'o',
-    /// <summary>Signature.</summary>
+    /// <summary>
+    /// D-Bus type signature.
+    /// </summary>
     Signature = (byte)'g',
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Array.
+    /// </summary>
     Array = (byte)'a',
-    /// <summary>Struct.</summary>
+    /// <summary>
+    /// Struct.
+    /// </summary>
     Struct = (byte)'(',
-    /// <summary>Variant.</summary>
+    /// <summary>
+    /// Variant.
+    /// </summary>
     Variant = (byte)'v',
-    /// <summary>Dict Entry.</summary>
+    /// <summary>
+    /// Dictionary entry.
+    /// </summary>
     DictEntry = (byte)'{',
-    /// <summary>Unix Fd.</summary>
+    /// <summary>
+    /// File descriptor.
+    /// </summary>
     UnixFd = (byte)'h',
 }

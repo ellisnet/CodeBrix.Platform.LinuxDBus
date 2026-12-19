@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
 interface IMessageStream
 {
     public delegate void MessageReceivedHandler<T>(Exception closeReason, Message message, T state);

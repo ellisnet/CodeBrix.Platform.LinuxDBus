@@ -3,28 +3,16 @@ using System.Collections.Generic;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 using Xunit;
-using System.Buffers;
-using System.Buffers.Binary;
-using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
-using System.IO;
-using System.Linq;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using System.Threading;
-using System.Threading.Tasks;
-using Nerdbank.Streams;
 
-namespace CodeBrix.Platform.LinuxDBus.Tests; //was previously: CodeBrix.Platform.LinuxDBus.Tests;
+namespace CodeBrix.Platform.LinuxDBus.Tests; //was previously: Tmds.DBus.Protocol.Tests;
+
 public class VariantValueTests
 {
     [Theory]
     [InlineData(byte.MinValue, 0)]
-    [InlineData(0, 0)]
     [InlineData(1, 0)]
     [InlineData(byte.MaxValue, 0)]
     [InlineData(byte.MinValue, 1)]
-    [InlineData(0, 1)]
     [InlineData(1, 1)]
     [InlineData(byte.MaxValue, 1)]
     public void Byte(byte value, byte nesting)
@@ -93,11 +81,9 @@ public class VariantValueTests
 
     [Theory]
     [InlineData(ushort.MinValue, 0)]
-    [InlineData(0, 0)]
     [InlineData(1, 0)]
     [InlineData(ushort.MaxValue, 0)]
     [InlineData(ushort.MinValue, 1)]
-    [InlineData(0, 1)]
     [InlineData(1, 1)]
     [InlineData(ushort.MaxValue, 1)]
     public void UInt16(UInt16 value, byte nesting)
@@ -145,11 +131,9 @@ public class VariantValueTests
 
     [Theory]
     [InlineData(uint.MinValue, 0)]
-    [InlineData(0, 0)]
     [InlineData(1, 0)]
     [InlineData(uint.MaxValue, 0)]
     [InlineData(uint.MinValue, 1)]
-    [InlineData(0, 1)]
     [InlineData(1, 1)]
     [InlineData(uint.MaxValue, 1)]
     public void UInt32(UInt32 value, byte nesting)
@@ -202,15 +186,12 @@ public class VariantValueTests
 
     [Theory]
     [InlineData(ulong.MinValue, 0)]
-    [InlineData(0, 0)]
     [InlineData(1, 0)]
     [InlineData(ulong.MaxValue, 0)]
     [InlineData(ulong.MinValue, 1)]
-    [InlineData(0, 1)]
     [InlineData(1, 1)]
     [InlineData(ulong.MaxValue, 1)]
     [InlineData(ulong.MinValue, 3)]
-    [InlineData(0, 3)]
     [InlineData(1, 3)]
     [InlineData(ulong.MaxValue, 3)]
     public void UInt64(UInt64 value, byte nesting)
@@ -289,7 +270,7 @@ public class VariantValueTests
         VariantValue vv = Nest(VariantValue.ObjectPath(value), nesting);
         UnwrapVariant(ref vv, nesting);
 
-        Assert.Equal(s, vv.GetObjectPathAsString());
+        Assert.Equal(s, vv.GetObjectPath());
 
         Assert.Equal(VariantValueType.ObjectPath, vv.Type);
         Assert.Equal(VariantValueType.Invalid, vv.ItemType);
@@ -778,6 +759,57 @@ public class VariantValueTests
         Assert.Equal("h", vv.GetDBusSignature());
 
         Assert.Equal(-1, vv.Count);
+    }
+
+    [Fact(Skip = "Requires Linux (libc native library for Unix file descriptor handling).", SkipUnless = nameof(PlatformGate.IsLinux), SkipType = typeof(PlatformGate))]
+    public void UnixFd_SkipSafeHandle()
+    {
+        byte handleIndex = 0;
+        IntPtr expected = new IntPtr(-3);
+        using UnixFdCollection fds = new UnixFdCollection(isRawHandleCollection: true);
+        fds.AddHandle(expected);
+
+        var vv = new VariantValue(fds, handleIndex);
+        using var skipped = vv.ReadHandle<SkipSafeHandle>();
+
+        Assert.IsType<SkipSafeHandle>(skipped);
+    }
+
+    [Fact(Skip = "Requires Linux (libc native library for Unix file descriptor handling).", SkipUnless = nameof(PlatformGate.IsLinux), SkipType = typeof(PlatformGate))]
+    public void UnixFd_AfterSkip_CanStillReadHandle()
+    {
+        byte handleIndex = 0;
+        IntPtr expected = new IntPtr(-3);
+        using UnixFdCollection fds = new UnixFdCollection(isRawHandleCollection: true);
+        fds.AddHandle(expected);
+
+        var vv1 = new VariantValue(fds, handleIndex);
+        var vv2 = new VariantValue(fds, handleIndex);
+
+        using var skipped = vv1.ReadHandle<SkipSafeHandle>();
+        Assert.IsType<SkipSafeHandle>(skipped);
+
+        using var handle = vv2.ReadHandle<SafeFileHandle>();
+        Assert.NotNull(handle);
+        Assert.Equal(expected, handle.DangerousGetHandle());
+    }
+
+    [Fact(Skip = "Requires Linux (libc native library for Unix file descriptor handling).", SkipUnless = nameof(PlatformGate.IsLinux), SkipType = typeof(PlatformGate))]
+    public void UnixFd_AlreadyRead_Throws()
+    {
+        byte handleIndex = 0;
+        IntPtr expected = new IntPtr(-3);
+        using UnixFdCollection fds = new UnixFdCollection(isRawHandleCollection: true);
+        fds.AddHandle(expected);
+
+        var vv = new VariantValue(fds, handleIndex);
+
+        var exception = Assert.Throws<DBusUnexpectedValueException>(() =>
+        {
+            using var handle1 = vv.ReadHandle<SafeFileHandle>();
+            using var handle2 = vv.ReadHandle<SafeFileHandle>();
+        });
+        Assert.Equal("The handle was already read.", exception.Message);
     }
 
     private static VariantValue Nest(VariantValue vv, byte nesting)

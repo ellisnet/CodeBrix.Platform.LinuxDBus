@@ -14,11 +14,14 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
+#pragma warning disable CS0618 // the library uses its own [Obsolete] legacy API, kept for 0.21.3 compatibility
+
 // This type is for writing so we don't need to add
 // DynamicallyAccessedMemberTypes.PublicParameterlessConstructor.
 #pragma warning disable IL2091
 
-/// <summary>Variant.</summary>
+/// <summary>A legacy D-Bus variant value used when writing messages; superseded by <see cref="VariantValue"/>.</summary>
 #if !DEBUG
 [Obsolete($"{nameof(Variant)} will be removed. Use the {nameof(VariantValue)} type instead.")]
 #endif

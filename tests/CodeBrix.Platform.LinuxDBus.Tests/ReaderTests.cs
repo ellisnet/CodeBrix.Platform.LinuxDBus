@@ -3,21 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Win32.SafeHandles;
 using Xunit;
-using System.Buffers;
-using System.Buffers.Binary;
-using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
-using System.IO;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
-using Nerdbank.Streams;
+
+namespace CodeBrix.Platform.LinuxDBus.Tests; //was previously: Tmds.DBus.Protocol.Tests;
 
 #pragma warning disable CS0618 // Using obsolete generic read methods.
 
-namespace CodeBrix.Platform.LinuxDBus.Tests; //was previously: CodeBrix.Platform.LinuxDBus.Tests;
 public class ReaderTests
 {
     private delegate T ReadFunction<T>(ref Reader reader);
@@ -156,6 +146,118 @@ public class ReaderTests
         IntPtr handle = reader.ReadHandleRaw();
 
         Assert.Equal(expected, handle);
+    }
+
+    [Fact(Skip = "Requires Linux (libc native library for Unix file descriptor handling).", SkipUnless = nameof(PlatformGate.IsLinux), SkipType = typeof(PlatformGate))]
+    public void ReadHandle_SkipSafeHandle()
+    {
+        byte handleIndex = 0;
+        IntPtr expected = new IntPtr(-3);
+        using UnixFdCollection fds = new UnixFdCollection(isRawHandleCollection: true);
+        fds.AddHandle(expected);
+        byte[] bigEndianData = new byte[] { 0, 0, 0, handleIndex };
+
+        Reader reader = new Reader(isBigEndian: true, new System.Buffers.ReadOnlySequence<byte>(bigEndianData), handles: fds, fds.Count);
+        using var skipped = reader.ReadHandle<SkipSafeHandle>();
+
+        Assert.IsType<SkipSafeHandle>(skipped);
+    }
+
+    [Fact(Skip = "Requires Linux (libc native library for Unix file descriptor handling).", SkipUnless = nameof(PlatformGate.IsLinux), SkipType = typeof(PlatformGate))]
+    public void ReadHandle_AfterSkip_CanStillReadHandle()
+    {
+        byte handleIndex = 0;
+        IntPtr expected = new IntPtr(-3);
+        using UnixFdCollection fds = new UnixFdCollection(isRawHandleCollection: true);
+        fds.AddHandle(expected);
+        byte[] bigEndianData = new byte[] { 0, 0, 0, handleIndex, 0, 0, 0, handleIndex };
+
+        Reader reader = new Reader(isBigEndian: true, new System.Buffers.ReadOnlySequence<byte>(bigEndianData), handles: fds, fds.Count);
+
+        using var skipped = reader.ReadHandle<SkipSafeHandle>();
+        Assert.IsType<SkipSafeHandle>(skipped);
+
+        using var handle = reader.ReadHandle<SafeFileHandle>();
+        Assert.NotNull(handle);
+        Assert.Equal(expected, handle.DangerousGetHandle());
+    }
+
+    [Fact(Skip = "Requires Linux (libc native library for Unix file descriptor handling).", SkipUnless = nameof(PlatformGate.IsLinux), SkipType = typeof(PlatformGate))]
+    public void ReadHandleRaw_AfterSkip_CanStillReadHandle()
+    {
+        byte handleIndex = 0;
+        IntPtr expected = new IntPtr(-3);
+        using UnixFdCollection fds = new UnixFdCollection(isRawHandleCollection: true);
+        fds.AddHandle(expected);
+        byte[] bigEndianData = new byte[] { 0, 0, 0, handleIndex, 0, 0, 0, handleIndex };
+
+        Reader reader = new Reader(isBigEndian: true, new System.Buffers.ReadOnlySequence<byte>(bigEndianData), handles: fds, fds.Count);
+
+        using var skipped = reader.ReadHandle<SkipSafeHandle>();
+        Assert.IsType<SkipSafeHandle>(skipped);
+
+        IntPtr handle = reader.ReadHandleRaw();
+        Assert.Equal(expected, handle);
+    }
+
+    [Fact(Skip = "Requires Linux (libc native library for Unix file descriptor handling).", SkipUnless = nameof(PlatformGate.IsLinux), SkipType = typeof(PlatformGate))]
+    public void ReadHandle_WithNoHandles_Throws()
+    {
+        byte[] bigEndianData = new byte[] { 0, 0, 0, 0 };
+        var exception = Assert.Throws<DBusReadException>(() =>
+        {
+            Reader reader = new Reader(isBigEndian: true, new System.Buffers.ReadOnlySequence<byte>(bigEndianData), handles: null, handleCount: 0);
+            reader.ReadHandle<SafeFileHandle>();
+        });
+        Assert.Equal("File handle not present.", exception.Message);
+    }
+
+    [Fact]
+    public void ReadHandleRaw_WithNoHandles_Throws()
+    {
+        byte[] bigEndianData = new byte[] { 0, 0, 0, 0 };
+        var exception = Assert.Throws<DBusReadException>(() =>
+        {
+            Reader reader = new Reader(isBigEndian: true, new System.Buffers.ReadOnlySequence<byte>(bigEndianData), handles: null, handleCount: 0);
+            reader.ReadHandleRaw();
+        });
+        Assert.Equal("File handle not present.", exception.Message);
+    }
+
+    [Fact(Skip = "Requires Linux (libc native library for Unix file descriptor handling).", SkipUnless = nameof(PlatformGate.IsLinux), SkipType = typeof(PlatformGate))]
+    public void ReadHandle_AlreadyRead_Throws()
+    {
+        byte handleIndex = 0;
+        IntPtr expected = new IntPtr(-3);
+        using UnixFdCollection fds = new UnixFdCollection(isRawHandleCollection: true);
+        fds.AddHandle(expected);
+        byte[] bigEndianData = new byte[] { 0, 0, 0, handleIndex, 0, 0, 0, handleIndex };
+
+        var exception = Assert.Throws<DBusUnexpectedValueException>(() =>
+        {
+            Reader reader = new Reader(isBigEndian: true, new System.Buffers.ReadOnlySequence<byte>(bigEndianData), handles: fds, fds.Count);
+            using var handle1 = reader.ReadHandle<SafeFileHandle>();
+            using var handle2 = reader.ReadHandle<SafeFileHandle>();
+        });
+        Assert.Equal("The handle was already read.", exception.Message);
+    }
+
+    [Fact(Skip = "Requires Linux (libc native library for Unix file descriptor handling).", SkipUnless = nameof(PlatformGate.IsLinux), SkipType = typeof(PlatformGate))]
+    public void ReadHandleRaw_AlreadyRead_Throws()
+    {
+        byte handleIndex = 0;
+        IntPtr expected = new IntPtr(-3);
+        using UnixFdCollection fds = new UnixFdCollection(isRawHandleCollection: true);
+        fds.AddHandle(expected);
+        byte[] bigEndianData = new byte[] { 0, 0, 0, handleIndex, 0, 0, 0, handleIndex };
+
+        var exception = Assert.Throws<DBusUnexpectedValueException>(() =>
+        {
+            Reader reader = new Reader(isBigEndian: true, new System.Buffers.ReadOnlySequence<byte>(bigEndianData), handles: fds, fds.Count);
+            IntPtr handle1 = reader.ReadHandleRaw();
+            IntPtr handle2 = reader.ReadHandleRaw();
+        });
+        Assert.Equal("The handle was already read.", exception.Message);
     }
 
     public bool Equals(VariantValue lhs, VariantValue other)
@@ -433,6 +535,85 @@ public class ReaderTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReadVariantValue_VariantRecursionDepthLimit(bool exceedLimit)
+    {
+        // Each variant level calls ReadTypeAsVariantValue once, plus one more for the final byte value.
+        int depth = ProtocolConstants.MaxVariantRecursionDepth - 1 + (exceedLimit ? 2 : 0);
+        byte[] data = new byte[depth * 3 + 4];
+        int offset = 0;
+        for (int i = 0; i < depth; i++)
+        {
+            data[offset++] = 1;            // signature length
+            data[offset++] = (byte)'v';    // variant type
+            data[offset++] = 0;            // null terminator
+        }
+        data[offset++] = 1;                // signature length
+        data[offset++] = (byte)'y';        // byte type
+        data[offset++] = 0;                // null terminator
+        data[offset++] = 42;               // byte value
+
+        if (exceedLimit)
+        {
+            var exception = Assert.Throws<DBusReadException>(() =>
+            {
+                Reader reader = new Reader(isBigEndian: false, new System.Buffers.ReadOnlySequence<byte>(data));
+                reader.ReadVariantValue();
+            });
+            Assert.Equal($"Variant recursion exceeds the allowed ({ProtocolConstants.MaxVariantRecursionDepth}).", exception.Message);
+        }
+        else
+        {
+            Reader reader = new Reader(isBigEndian: false, new System.Buffers.ReadOnlySequence<byte>(data));
+            reader.ReadVariantValue();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReadVariantValue_StructVariantRecursionDepthLimit(bool exceedLimit)
+    {
+        // Each (v) level calls ReadTypeAsVariantValue twice (struct + variant), plus one for the final byte.
+        int depth = exceedLimit
+            ? ProtocolConstants.MaxVariantRecursionDepth + 1
+            : (ProtocolConstants.MaxVariantRecursionDepth - 1) / 2;
+        List<byte> bytes = new();
+        for (int i = 0; i < depth; i++)
+        {
+            bytes.Add(3);                   // signature length
+            bytes.Add((byte)'(');
+            bytes.Add((byte)'v');
+            bytes.Add((byte)')');
+            bytes.Add(0);                   // null terminator
+            // Pad to 8-byte alignment for struct.
+            while (bytes.Count % 8 != 0)
+                bytes.Add(0);
+        }
+        // Innermost variant value: a byte.
+        bytes.Add(1);                       // signature length
+        bytes.Add((byte)'y');               // byte type
+        bytes.Add(0);                       // null terminator
+        bytes.Add(42);                      // byte value
+
+        if (exceedLimit)
+        {
+            var exception = Assert.Throws<DBusReadException>(() =>
+            {
+                Reader reader = new Reader(isBigEndian: false, new System.Buffers.ReadOnlySequence<byte>(bytes.ToArray()));
+                reader.ReadVariantValue();
+            });
+            Assert.Equal($"Variant recursion exceeds the allowed ({ProtocolConstants.MaxVariantRecursionDepth}).", exception.Message);
+        }
+        else
+        {
+            Reader reader = new Reader(isBigEndian: false, new System.Buffers.ReadOnlySequence<byte>(bytes.ToArray()));
+            reader.ReadVariantValue();
+        }
+    }
+
     private void TestRead<T>(T expected, ReadFunction<T> readFunction, int alignment, byte[] bigEndianData, byte[] littleEndianData, Action<T, T> assertEquals = null)
     {
         assertEquals ??= (T expected, T value) => Assert.Equal(expected, value);
@@ -459,8 +640,10 @@ public class ReaderTests
                 reader.ReadByte();
                 Assert.Fail("Not all data was read.");
             }
-            catch (IndexOutOfRangeException)
-            { }
+            catch (DBusReadException ex)
+            {
+                Assert.Equal("Unexpected end of data.", ex.Message);
+            }
         }
     }
 }

@@ -2,18 +2,8 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
-using System.Buffers;
-using System.Buffers.Binary;
-using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
-using System.Linq;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Threading;
-using Nerdbank.Streams;
 
-namespace CodeBrix.Platform.LinuxDBus.Tests //was previously: CodeBrix.Platform.LinuxDBus.Tests
+namespace CodeBrix.Platform.LinuxDBus.Tests //was previously: Tmds.DBus.Protocol.Tests
 {
     public enum DBusDaemonProtocol
     {

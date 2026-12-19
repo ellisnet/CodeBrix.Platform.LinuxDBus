@@ -4,26 +4,29 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Buffers.Binary;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
-using System.Linq;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using System.Text;
-using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus.Tests //was previously: Tmds.DBus.Protocol.Tests
 {
+#pragma warning disable CS0618 // these tests exercise the [Obsolete] legacy API on purpose
+
     class PairedConnection
     {
-        public static (Connection, Connection) CreatePair()
+        public static (DBusConnection, DBusConnection) CreatePair()
         {
             var streams = PairedMessageStream.CreatePair();
-            var conn1 = new Connection("conn1-address");
+            var conn1 = new DBusConnection("conn1-address");
             conn1.Connect(streams.Item1);
-            var conn2 = new Connection("conn2-address");
+            var conn2 = new DBusConnection("conn2-address");
+            conn2.Connect(streams.Item2);
+            return (conn1, conn2);
+        }
+
+        public static (DBusConnection, DBusConnection) CreatePair(DBusConnectionOptions conn1Options, DBusConnectionOptions conn2Options = null)
+        {
+            var streams = PairedMessageStream.CreatePair();
+            var conn1 = new DBusConnection(conn1Options);
+            conn1.Connect(streams.Item1);
+            var conn2 = new DBusConnection(conn2Options ?? new DBusConnectionOptions("conn2-address"));
             conn2.Connect(streams.Item2);
             return (conn1, conn2);
         }

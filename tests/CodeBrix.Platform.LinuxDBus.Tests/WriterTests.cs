@@ -4,17 +4,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Xunit;
-using System.Buffers.Binary;
-using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
-using Nerdbank.Streams;
 
-namespace CodeBrix.Platform.LinuxDBus.Tests; //was previously: CodeBrix.Platform.LinuxDBus.Tests;
+namespace CodeBrix.Platform.LinuxDBus.Tests; //was previously: Tmds.DBus.Protocol.Tests;
+
 #pragma warning disable CS0618 // Using obsolete generic write methods.
 
 public class WriterTests
@@ -135,7 +127,7 @@ public class WriterTests
         TestWrite(value, (ref MessageWriter writer, (long, string) value) => writer.WriteStruct(value), alignment, bigEndianData, littleEndianData);
     }
 
-    [Theory]
+    [Theory(Skip = "Requires Linux (libc native library for Unix file descriptor handling).", SkipUnless = nameof(PlatformGate.IsLinux), SkipType = typeof(PlatformGate))]
     [InlineData(4, new byte[] { 0, 0, 0, 0, 0, 0, 0, 1 },
                    new byte[] { 0, 0, 0, 0, 1, 0, 0, 0 })]
     public void WriteHandle(int alignment, byte[] bigEndianData, byte[] littleEndianData)

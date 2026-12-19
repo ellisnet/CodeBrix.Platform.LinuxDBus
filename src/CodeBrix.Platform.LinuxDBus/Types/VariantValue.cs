@@ -14,7 +14,62 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
-/// <summary>Variant Value.</summary>
+
+/// <summary>
+/// Represents a D-Bus variant value for reading or writing.
+/// </summary>
+/// <remarks>
+/// <para><b>Constructing a VariantValue for writing with <see cref="MessageWriter.WriteVariant(VariantValue)"/>:</b></para>
+/// <para>
+/// The following types support implicit conversion to <see cref="VariantValue"/>: <see cref="byte"/>, <see cref="bool"/>, <see cref="short"/>, <see cref="ushort"/>,
+/// <see cref="int"/>, <see cref="uint"/>, <see cref="long"/>, <see cref="ulong"/>, <see cref="double"/>, <see cref="string"/>,
+/// <see cref="LinuxDBus.ObjectPath"/>, <see cref="LinuxDBus.Signature"/>.
+/// These conversions may also be performed explicitly using the corresponding static methods: <see cref="Byte(byte)"/>, <see cref="Bool(bool)"/>, <see cref="Int16(short)"/>, <see cref="UInt16(ushort)"/>,
+/// <see cref="Int32(int)"/>, <see cref="UInt32(uint)"/>, <see cref="Int64(long)"/>, <see cref="UInt64(ulong)"/>, <see cref="Double(double)"/>, <see cref="String(string)"/>,
+/// <see cref="ObjectPath(LinuxDBus.ObjectPath)"/>, <see cref="Signature(LinuxDBus.Signature)"/>.
+/// </para>
+/// <para>
+/// Array, struct, and dictionary values can be strongly-typed using the <see cref="Array{T}"/>, <see cref="Struct{T}"/> (and generic variants),
+/// and <see cref="Dict{TKey, TValue}"/> classes. These classes implicitly convert to <see cref="VariantValue"/>.
+/// </para>
+/// <para>
+/// For arrays, static <c>Array</c> methods (and related overloads) allow creating a <see cref="VariantValue"/> directly from array or <see cref="List{T}"/> instances of
+/// <see cref="byte"/>, <see cref="short"/>, <see cref="ushort"/>, <see cref="int"/>, <see cref="uint"/>,
+/// <see cref="long"/>, <see cref="ulong"/>, <see cref="double"/>, <see cref="string"/>, <see cref="LinuxDBus.ObjectPath"/>,
+/// <see cref="bool"/>, <see cref="LinuxDBus.Signature"/>, <see cref="SafeHandle"/>, and <see cref="VariantValue"/>.
+/// </para>
+/// <para>
+/// For structs, static <c>Struct</c> methods (and related overloads) allow creating a <see cref="VariantValue"/> directly from <see cref="VariantValue"/> instances for its fields.
+/// </para>
+/// <para>
+/// To wrap a value in a variant container, use <see cref="Variant(VariantValue)"/>. For Unix file descriptors, use <see cref="UnixFd(SafeHandle)"/>.
+/// </para>
+/// <para><b>Interpreting a VariantValue read with <see cref="Reader.ReadVariantValue()"/>:</b></para>
+/// <para>
+/// <see cref="Type"/> returns the value type.
+/// For <see cref="VariantValueType.Array"/>, use <see cref="ItemType"/> to determine the array element type.
+/// For <see cref="VariantValueType.Dictionary"/>, use <see cref="KeyType"/> and <see cref="ValueType"/> to determine the dictionary key and value types.
+/// <see cref="Count"/> returns the number of items for <see cref="VariantValueType.Array"/>, <see cref="VariantValueType.Struct"/>, or <see cref="VariantValueType.Dictionary"/> types.
+/// </para>
+/// <para>
+/// Use typed getters to retrieve values: <see cref="GetByte"/>, <see cref="GetBool"/>, <see cref="GetInt16"/>, <see cref="GetUInt16"/>,
+/// <see cref="GetInt32"/>, <see cref="GetUInt32"/>, <see cref="GetInt64"/>, <see cref="GetUInt64"/>, <see cref="GetDouble"/>,
+/// <see cref="GetString"/>, <see cref="GetObjectPath"/>, <see cref="GetSignature()"/>.
+/// </para>
+/// <para>
+/// For structs, use <see cref="GetItem"/> to access individual elements by index.
+/// </para>
+/// <para>
+/// For arrays, use <see cref="GetItem"/> to access individual elements by index, or <see cref="GetArray{T}"/> to obtain a <c>T[]</c> array.
+/// </para>
+/// <para>
+/// For dictionaries, use <see cref="GetDictionaryEntry"/> to access individual entries by index, or <see cref="GetDictionary{TKey, TValue}"/> to obtain a <see cref="Dictionary{TKey, TValue}"/>.
+/// </para>
+/// <para>
+/// To unwrap a variant container, use <see cref="GetVariantValue"/>.
+/// For Unix file descriptors, use <see cref="ReadHandle{T}"/>.
+/// </para>
+/// </remarks>
 public readonly struct VariantValue : IEquatable<VariantValue>
 {
     private readonly object _o;
@@ -115,7 +170,9 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         return signature.ToArray();
     }
 
-    /// <summary>Type.</summary>
+    /// <summary>
+    /// Gets the type of the value.
+    /// </summary>
     public VariantValueType Type
         => DetermineType();
 
@@ -325,7 +382,9 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         _o = fdCollection;
     }
 
-    /// <summary>Get Variant Value.</summary>
+    /// <summary>
+    /// Unwraps the value for a <see cref="VariantValueType.Variant"/> type.
+    /// </summary>
     public VariantValue GetVariantValue()
     {
         EnsureTypeIs(VariantValueType.Variant);
@@ -339,7 +398,9 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         }
     }
 
-    /// <summary>Get Byte.</summary>
+    /// <summary>
+    /// Gets the byte value for a <see cref="VariantValueType.Byte"/> type.
+    /// </summary>
     public byte GetByte()
     {
         EnsureTypeIs(VariantValueType.Byte);
@@ -352,7 +413,9 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         return (byte)(_l & StripMetadataMask);
     }
 
-    /// <summary>Get Bool.</summary>
+    /// <summary>
+    /// Gets the boolean value for a <see cref="VariantValueType.Bool"/> type.
+    /// </summary>
     public bool GetBool()
     {
         EnsureTypeIs(VariantValueType.Bool);
@@ -365,7 +428,9 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         return (_l & StripMetadataMask) != 0;
     }
 
-    /// <summary>Get Int16.</summary>
+    /// <summary>
+    /// Gets the signed 16-bit integer value for a <see cref="VariantValueType.Int16"/> type.
+    /// </summary>
     public short GetInt16()
     {
         EnsureTypeIs(VariantValueType.Int16);
@@ -378,7 +443,9 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         return (short)(_l & StripMetadataMask);
     }
 
-    /// <summary>Get U Int16.</summary>
+    /// <summary>
+    /// Gets the unsigned 16-bit integer value for a <see cref="VariantValueType.UInt16"/> type.
+    /// </summary>
     public ushort GetUInt16()
     {
         EnsureTypeIs(VariantValueType.UInt16);
@@ -391,7 +458,9 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         return (ushort)(_l & StripMetadataMask);
     }
 
-    /// <summary>Get Int32.</summary>
+    /// <summary>
+    /// Gets the signed 32-bit integer value for a <see cref="VariantValueType.Int32"/> type.
+    /// </summary>
     public int GetInt32()
     {
         EnsureTypeIs(VariantValueType.Int32);
@@ -404,7 +473,9 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         return (int)(_l & StripMetadataMask);
     }
 
-    /// <summary>Get U Int32.</summary>
+    /// <summary>
+    /// Gets the unsigned 32-bit integer value for a <see cref="VariantValueType.UInt32"/> type.
+    /// </summary>
     public uint GetUInt32()
     {
         EnsureTypeIs(VariantValueType.UInt32);
@@ -417,7 +488,9 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         return (uint)(_l & StripMetadataMask);
     }
 
-    /// <summary>Get Int64.</summary>
+    /// <summary>
+    /// Gets the signed 64-bit integer value for a <see cref="VariantValueType.Int64"/> type.
+    /// </summary>
     public long GetInt64()
     {
         EnsureTypeIs(VariantValueType.Int64);
@@ -430,7 +503,9 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         return _l;
     }
 
-    /// <summary>Get U Int64.</summary>
+    /// <summary>
+    /// Gets the unsigned 64-bit integer value for a <see cref="VariantValueType.UInt64"/> type.
+    /// </summary>
     public ulong GetUInt64()
     {
         EnsureTypeIs(VariantValueType.UInt64);
@@ -443,7 +518,9 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         return (ulong)(_l);
     }
 
-    /// <summary>Get String.</summary>
+    /// <summary>
+    /// Gets the string value for a <see cref="VariantValueType.String"/> type.
+    /// </summary>
     public string GetString()
     {
         EnsureTypeIs(VariantValueType.String);
@@ -459,15 +536,18 @@ public readonly struct VariantValue : IEquatable<VariantValue>
     private ObjectPath UnsafeGetObjectPath()
         => new ObjectPath(UnsafeGetString());
 
-    /// <summary>Get Object Path.</summary>
-    [Obsolete($"Call {nameof(GetObjectPathAsString)} instead. {nameof(GetObjectPath)} will be changed to return a {nameof(ObjectPath)} in a future version, which will cause a breaking change.")]
-    public string GetObjectPath()
+    /// <summary>
+    /// Gets the object path value for a <see cref="VariantValueType.ObjectPath"/> type.
+    /// </summary>
+    public ObjectPath GetObjectPath()
     {
         EnsureTypeIs(VariantValueType.ObjectPath);
-        return UnsafeGetString();
+        return UnsafeGetObjectPath();
     }
 
-    /// <summary>Get Object Path As String.</summary>
+    /// <summary>
+    /// Gets the object path as a string for a <see cref="VariantValueType.ObjectPath"/> type.
+    /// </summary>
     public string GetObjectPathAsString()
     {
         EnsureTypeIs(VariantValueType.ObjectPath);
@@ -480,14 +560,18 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         return new Signature((_o as byte[]));
     }
 
-    /// <summary>Get Signature.</summary>
+    /// <summary>
+    /// Gets the signature value for a <see cref="VariantValueType.Signature"/> type.
+    /// </summary>
     public Signature GetSignature()
     {
         EnsureTypeIs(VariantValueType.Signature);
         return UnsafeGetSignature();
     }
 
-    /// <summary>Get Double.</summary>
+    /// <summary>
+    /// Gets the double value for a <see cref="VariantValueType.Double"/> type.
+    /// </summary>
     public double GetDouble()
     {
         EnsureTypeIs(VariantValueType.Double);
@@ -566,7 +650,11 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         return default;
     }
 
-    /// <summary>Get Dictionary.</summary>
+    /// <summary>
+    /// Gets the dictionary value for a <see cref="VariantValueType.Dictionary"/> type.
+    /// </summary>
+    /// <typeparam name="TKey">The type of dictionary keys. Allowed types: <see cref="byte"/>, <see cref="bool"/>, <see cref="short"/>, <see cref="ushort"/>, <see cref="int"/>, <see cref="uint"/>, <see cref="long"/>, <see cref="ulong"/>, <see cref="double"/>, <see cref="string"/>, <see cref="ObjectPath"/>, <see cref="Signature"/>, <see cref="VariantValue"/>, or types derived from <see cref="SafeHandle"/>.</typeparam>
+    /// <typeparam name="TValue">The type of dictionary values. Allowed types: <see cref="byte"/>, <see cref="bool"/>, <see cref="short"/>, <see cref="ushort"/>, <see cref="int"/>, <see cref="uint"/>, <see cref="long"/>, <see cref="ulong"/>, <see cref="double"/>, <see cref="string"/>, <see cref="ObjectPath"/>, <see cref="Signature"/>, <see cref="VariantValue"/>, or types derived from <see cref="SafeHandle"/>.</typeparam>
     public Dictionary<TKey, TValue> GetDictionary
         <
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)]TKey,
@@ -608,7 +696,13 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         }
     }
 
-    /// <summary>Get Array.</summary>
+    /// <summary>
+    /// Gets the array value for a <see cref="VariantValueType.Array"/> type.
+    /// </summary>
+    /// <typeparam name="T">The type of array elements. Allowed types: <see cref="byte"/>, <see cref="bool"/>, <see cref="short"/>, <see cref="ushort"/>, <see cref="int"/>, <see cref="uint"/>, <see cref="long"/>, <see cref="ulong"/>, <see cref="double"/>, <see cref="string"/>, <see cref="ObjectPath"/>, <see cref="Signature"/>, <see cref="VariantValue"/>, or types derived from <see cref="SafeHandle"/>.</typeparam>
+    /// <remarks>
+    /// For <see cref="byte"/>, <see cref="short"/>, <see cref="ushort"/>, <see cref="int"/>, <see cref="uint"/>, <see cref="long"/>, <see cref="ulong"/>, <see cref="double"/>, <see cref="string"/>, and <see cref="ObjectPath"/>, the underlying array may be returned directly. Mutating the returned array affects the instance.
+    /// </remarks>
     public T[] GetArray<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)]T>()
         where T : notnull
     {
@@ -718,7 +812,15 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         }
     }
 
-    /// <summary>Read Handle.</summary>
+    /// <summary>
+    /// Reads a Unix file descriptor handle for a <see cref="VariantValueType.UnixFd"/> type.
+    /// </summary>
+    /// <typeparam name="T">The <see cref="SafeHandle"/> type to read. If <typeparamref name="T"/> is <see cref="SkipSafeHandle"/>, the method returns a disposed <see cref="SkipSafeHandle"/> instance without consuming the underlying handle.</typeparam>
+    /// <remarks>
+    /// A handle can only be read once.
+    /// </remarks>
+    /// <exception cref="DBusReadException">The file descriptor is not present in the message.</exception>
+    /// <exception cref="DBusUnexpectedValueException">The handle was already read.</exception>
     public T ReadHandle<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)]
     T>() where T : SafeHandle, new()
@@ -733,7 +835,7 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         var handles = (UnixFdCollection)_o;
         if (handles is null)
         {
-            return default;
+            ThrowHelper.ThrowReaderNoFileHandle();
         }
         int index = (int)_l;
         return handles.ReadHandleGeneric<T>(index);
@@ -741,8 +843,10 @@ public readonly struct VariantValue : IEquatable<VariantValue>
 
     private int UnsafeCount => (int)_l;
 
-    // Use for Array, Struct and Dictionary.
-    /// <summary>Count.</summary>
+    /// <summary>
+    /// Gets the number of elements in a <see cref="VariantValueType.Array"/>, <see cref="VariantValueType.Struct"/>, or <see cref="VariantValueType.Dictionary"/> type.
+    /// </summary>
+    /// <returns>The element count, or -1 when not a countable type.</returns>
     public int Count
     {
         get
@@ -755,8 +859,10 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         }
     }
 
-    // Valid for Array, Struct.
-    /// <summary>Get Item.</summary>
+    /// <summary>
+    /// Gets an item at the specified index for a <see cref="VariantValueType.Array"/> or <see cref="VariantValueType.Struct"/> type.
+    /// </summary>
+    /// <param name="i">The zero-based index of the item.</param>
     public VariantValue GetItem(int i)
     {
         VariantValueType type = Type;
@@ -772,34 +878,36 @@ public readonly struct VariantValue : IEquatable<VariantValue>
             switch (UnsafeDetermineInnerType(ArrayItemTypeShift))
             {
                 case VariantValueType.Byte:
-                    return Byte((_o as IList<byte>)![i]);
+                    return Byte((_o as IList<byte>)[i]);
                 case VariantValueType.Int16:
-                    return Int16((_o as IList<short>)![i]);
+                    return Int16((_o as IList<short>)[i]);
                 case VariantValueType.UInt16:
-                    return UInt16((_o as IList<ushort>)![i]);
+                    return UInt16((_o as IList<ushort>)[i]);
                 case VariantValueType.Int32:
-                    return Int32((_o as IList<int>)![i]);
+                    return Int32((_o as IList<int>)[i]);
                 case VariantValueType.UInt32:
-                    return UInt32((_o as IList<uint>)![i]);
+                    return UInt32((_o as IList<uint>)[i]);
                 case VariantValueType.Int64:
-                    return Int64((_o as IList<long>)![i]);
+                    return Int64((_o as IList<long>)[i]);
                 case VariantValueType.UInt64:
-                    return UInt64((_o as IList<ulong>)![i]);
+                    return UInt64((_o as IList<ulong>)[i]);
                 case VariantValueType.Double:
-                    return Double((_o as IList<double>)![i]);
+                    return Double((_o as IList<double>)[i]);
                 case VariantValueType.String:
-                    return String((_o as IList<string>)![i]);
+                    return String((_o as IList<string>)[i]);
                 case VariantValueType.ObjectPath:
-                    return ObjectPath((_o as IList<ObjectPath>)![i]);
+                    return ObjectPath((_o as IList<ObjectPath>)[i]);
             }
         }
 
         var values = _o as IList<VariantValue>;
-        return values![i];
+        return values[i];
     }
 
-    // Valid for Dictionary.
-    /// <summary>Get Dictionary Entry.</summary>
+    /// <summary>
+    /// Gets a dictionary entry at the specified index for a <see cref="VariantValueType.Dictionary"/> type.
+    /// </summary>
+    /// <param name="i">The zero-based index of the entry.</param>
     public KeyValuePair<VariantValue, VariantValue> GetDictionaryEntry(int i)
     {
         EnsureTypeIs(VariantValueType.Dictionary);
@@ -810,80 +918,129 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         }
 
         var values = _o as KeyValuePair<VariantValue, VariantValue>[];
-        if (_o is null)
+        if (values is null)
         {
             ThrowCannotRetrieveAs(Type, VariantValueType.Dictionary);
         }
-        return values![i];
+        return values[i];
     }
 
-    // implicit conversion to VariantValue for basic D-Bus types (except Unix_FD).
-    /// <summary>implicit operator Variant Value.</summary>
+    /// <summary>
+    /// Implicitly converts a byte value to a <see cref="VariantValue"/>.
+    /// </summary>
     public static implicit operator VariantValue(byte value)
         => Byte(value);
-    /// <summary>implicit operator Variant Value.</summary>
+    /// <summary>
+    /// Implicitly converts a boolean value to a <see cref="VariantValue"/>.
+    /// </summary>
     public static implicit operator VariantValue(bool value)
         => Bool(value);
-    /// <summary>implicit operator Variant Value.</summary>
+    /// <summary>
+    /// Implicitly converts a signed 16-bit integer to a <see cref="VariantValue"/>.
+    /// </summary>
     public static implicit operator VariantValue(short value)
         => Int16(value);
-    /// <summary>implicit operator Variant Value.</summary>
+    /// <summary>
+    /// Implicitly converts an unsigned 16-bit integer to a <see cref="VariantValue"/>.
+    /// </summary>
     public static implicit operator VariantValue(ushort value)
         => UInt16(value);
-    /// <summary>implicit operator Variant Value.</summary>
+    /// <summary>
+    /// Implicitly converts a signed 32-bit integer to a <see cref="VariantValue"/>.
+    /// </summary>
     public static implicit operator VariantValue(int value)
         => Int32(value);
-    /// <summary>implicit operator Variant Value.</summary>
+    /// <summary>
+    /// Implicitly converts an unsigned 32-bit integer to a <see cref="VariantValue"/>.
+    /// </summary>
     public static implicit operator VariantValue(uint value)
         => UInt32(value);
-    /// <summary>implicit operator Variant Value.</summary>
+    /// <summary>
+    /// Implicitly converts a signed 64-bit integer to a <see cref="VariantValue"/>.
+    /// </summary>
     public static implicit operator VariantValue(long value)
         => Int64(value);
-    /// <summary>implicit operator Variant Value.</summary>
+    /// <summary>
+    /// Implicitly converts an unsigned 64-bit integer to a <see cref="VariantValue"/>.
+    /// </summary>
     public static implicit operator VariantValue(ulong value)
         => UInt64(value);
-    /// <summary>implicit operator Variant Value.</summary>
+    /// <summary>
+    /// Implicitly converts a double to a <see cref="VariantValue"/>.
+    /// </summary>
     public static implicit operator VariantValue(double value)
         => Double(value);
-    /// <summary>implicit operator Variant Value.</summary>
+    /// <summary>
+    /// Implicitly converts a string to a <see cref="VariantValue"/>.
+    /// </summary>
     public static implicit operator VariantValue(string value)
         => String(value);
-    /// <summary>implicit operator Variant Value.</summary>
+    /// <summary>
+    /// Implicitly converts an <see cref="LinuxDBus.ObjectPath"/> to a <see cref="VariantValue"/>.
+    /// </summary>
     public static implicit operator VariantValue(ObjectPath value)
         => ObjectPath(value);
-    /// <summary>implicit operator Variant Value.</summary>
+    /// <summary>
+    /// Implicitly converts a <see cref="LinuxDBus.Signature"/> to a <see cref="VariantValue"/>.
+    /// </summary>
     public static implicit operator VariantValue(Signature value)
         => Signature(value);
 
-    /// <summary>Byte.</summary>
+    /// <summary>
+    /// Creates a <see cref="VariantValue"/> from a byte value.
+    /// </summary>
     public static VariantValue Byte(byte value) => new VariantValue(value, nesting: 0);
-    /// <summary>Bool.</summary>
+    /// <summary>
+    /// Creates a <see cref="VariantValue"/> from a boolean value.
+    /// </summary>
     public static VariantValue Bool(bool value) => new VariantValue(value, nesting: 0);
-    /// <summary>Int16.</summary>
+    /// <summary>
+    /// Creates a <see cref="VariantValue"/> from a signed 16-bit integer.
+    /// </summary>
     public static VariantValue Int16(short value) => new VariantValue(value, nesting: 0);
-    /// <summary>U Int16.</summary>
+    /// <summary>
+    /// Creates a <see cref="VariantValue"/> from an unsigned 16-bit integer.
+    /// </summary>
     public static VariantValue UInt16(ushort value) => new VariantValue(value, nesting: 0);
-    /// <summary>Int32.</summary>
+    /// <summary>
+    /// Creates a <see cref="VariantValue"/> from a signed 32-bit integer.
+    /// </summary>
     public static VariantValue Int32(int value) => new VariantValue(value, nesting: 0);
-    /// <summary>U Int32.</summary>
+    /// <summary>
+    /// Creates a <see cref="VariantValue"/> from an unsigned 32-bit integer.
+    /// </summary>
     public static VariantValue UInt32(uint value) => new VariantValue(value, nesting: 0);
-    /// <summary>Int64.</summary>
+    /// <summary>
+    /// Creates a <see cref="VariantValue"/> from a signed 64-bit integer.
+    /// </summary>
     public static VariantValue Int64(long value) => new VariantValue(value, nesting: 0);
-    /// <summary>U Int64.</summary>
+    /// <summary>
+    /// Creates a <see cref="VariantValue"/> from an unsigned 64-bit integer.
+    /// </summary>
     public static VariantValue UInt64(ulong value) => new VariantValue(value, nesting: 0);
-    /// <summary>Double.</summary>
+    /// <summary>
+    /// Creates a <see cref="VariantValue"/> from a double.
+    /// </summary>
     public static VariantValue Double(double value) => new VariantValue(value, nesting: 0);
-    /// <summary>Object Path.</summary>
+    /// <summary>
+    /// Creates a <see cref="VariantValue"/> from an <see cref="LinuxDBus.ObjectPath"/>.
+    /// </summary>
     public static VariantValue ObjectPath(ObjectPath value) => new VariantValue(value, nesting: 0);
-    /// <summary>Signature.</summary>
+    /// <summary>
+    /// Creates a <see cref="VariantValue"/> from a <see cref="LinuxDBus.Signature"/>.
+    /// </summary>
     public static VariantValue Signature(Signature value) => new VariantValue(value, nesting: 0);
-    /// <summary>String.</summary>
+    /// <summary>
+    /// Creates a <see cref="VariantValue"/> from a string.
+    /// </summary>
     public static VariantValue String(string value)
     {
         ThrowIfNull(value, nameof(value));
         return new VariantValue(value, nesting: 0);
     }
-    /// <summary>Unix Fd.</summary>
+    /// <summary>
+    /// Creates a <see cref="VariantValue"/> from a Unix file descriptor handle.
+    /// </summary>
     public static VariantValue UnixFd(SafeHandle handle)
     {
         ThrowIfNull(handle, nameof(handle));
@@ -891,7 +1048,9 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         fds.AddHandle(handle);
         return new VariantValue(fds, index: 0);
     }
-    /// <summary>Variant.</summary>
+    /// <summary>
+    /// Wraps a <see cref="VariantValue"/> in a variant container.
+    /// </summary>
     public static VariantValue Variant(VariantValue value)
     {
         value.ThrowIfInvalid();
@@ -907,146 +1066,261 @@ public readonly struct VariantValue : IEquatable<VariantValue>
             return new VariantValue(UpdateNesting(l, +1), o);
         }
     }
-    /// <summary>Struct.</summary>
+    /// <summary>
+    /// Creates a struct <see cref="VariantValue"/> with 1 field.
+    /// </summary>
     public static VariantValue Struct(VariantValue item1)
         => StructCore(new[] { item1 }, nesting: 0);
-    /// <summary>Struct.</summary>
+    /// <summary>
+    /// Creates a struct <see cref="VariantValue"/> with 2 fields.
+    /// </summary>
     public static VariantValue Struct(VariantValue item1, VariantValue item2)
         => StructCore(new[] { item1, item2 }, nesting: 0);
-    /// <summary>Struct.</summary>
+    /// <summary>
+    /// Creates a struct <see cref="VariantValue"/> with 3 fields.
+    /// </summary>
     public static VariantValue Struct(VariantValue item1, VariantValue item2, VariantValue item3)
         => StructCore(new[] { item1, item2, item3 }, nesting: 0);
-    /// <summary>Struct.</summary>
+    /// <summary>
+    /// Creates a struct <see cref="VariantValue"/> with 4 fields.
+    /// </summary>
     public static VariantValue Struct(VariantValue item1, VariantValue item2, VariantValue item3, VariantValue item4)
         => StructCore(new[] { item1, item2, item3, item4 }, nesting: 0);
-    /// <summary>Struct.</summary>
+    /// <summary>
+    /// Creates a struct <see cref="VariantValue"/> with 5 fields.
+    /// </summary>
     public static VariantValue Struct(VariantValue item1, VariantValue item2, VariantValue item3, VariantValue item4, VariantValue item5)
         => StructCore(new[] { item1, item2, item3, item4, item5 }, nesting: 0);
-    /// <summary>Struct.</summary>
+    /// <summary>
+    /// Creates a struct <see cref="VariantValue"/> with 6 fields.
+    /// </summary>
     public static VariantValue Struct(VariantValue item1, VariantValue item2, VariantValue item3, VariantValue item4, VariantValue item5, VariantValue item6)
         => StructCore(new[] { item1, item2, item3, item4, item5, item6 }, nesting: 0);
-    /// <summary>Struct.</summary>
+    /// <summary>
+    /// Creates a struct <see cref="VariantValue"/> with 7 fields.
+    /// </summary>
     public static VariantValue Struct(VariantValue item1, VariantValue item2, VariantValue item3, VariantValue item4, VariantValue item5, VariantValue item6, VariantValue item7)
         => StructCore(new[] { item1, item2, item3, item4, item5, item6, item7 }, nesting: 0);
-    /// <summary>Struct.</summary>
+    /// <summary>
+    /// Creates a struct <see cref="VariantValue"/> with 8 fields.
+    /// </summary>
     public static VariantValue Struct(VariantValue item1, VariantValue item2, VariantValue item3, VariantValue item4, VariantValue item5, VariantValue item6, VariantValue item7, VariantValue item8)
         => StructCore(new[] { item1, item2, item3, item4, item5, item6, item7, item8 }, nesting: 0);
-    /// <summary>Struct.</summary>
+    /// <summary>
+    /// Creates a struct <see cref="VariantValue"/> with 9 fields.
+    /// </summary>
     public static VariantValue Struct(VariantValue item1, VariantValue item2, VariantValue item3, VariantValue item4, VariantValue item5, VariantValue item6, VariantValue item7, VariantValue item8, VariantValue item9)
         => StructCore(new[] { item1, item2, item3, item4, item5, item6, item7, item8, item9 }, nesting: 0);
-    /// <summary>Struct.</summary>
+    /// <summary>
+    /// Creates a struct <see cref="VariantValue"/> with 10 fields.
+    /// </summary>
     public static VariantValue Struct(VariantValue item1, VariantValue item2, VariantValue item3, VariantValue item4, VariantValue item5, VariantValue item6, VariantValue item7, VariantValue item8, VariantValue item9, VariantValue item10)
         => StructCore(new[] { item1, item2, item3, item4, item5, item6, item7, item8, item9, item10 }, nesting: 0);
 
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a byte array.
+    /// </summary>
+    /// <remarks>
+    /// The array should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(byte[] items)
     {
         ThrowIfNull(items, nameof(items));
-        return new VariantValue((IList<byte>)items, nesting: 0);
+        return new VariantValue((IList<byte>)items, nesting: 0); //was previously: new VariantValue(items, nesting: 0) - the cast keeps the IList<byte> overload under C# 14 span conversions
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a list of bytes.
+    /// </summary>
+    /// <remarks>
+    /// The list should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(List<byte> items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a signed 16-bit integer array.
+    /// </summary>
+    /// <remarks>
+    /// The array should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(short[] items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a list of signed 16-bit integers.
+    /// </summary>
+    /// <remarks>
+    /// The list should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(List<short> items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from an unsigned 16-bit integer array.
+    /// </summary>
+    /// <remarks>
+    /// The array should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(ushort[] items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a list of unsigned 16-bit integers.
+    /// </summary>
+    /// <remarks>
+    /// The list should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(List<ushort> items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a signed 32-bit integer array.
+    /// </summary>
+    /// <remarks>
+    /// The array should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(int[] items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a list of signed 32-bit integers.
+    /// </summary>
+    /// <remarks>
+    /// The list should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(List<int> items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from an unsigned 32-bit integer array.
+    /// </summary>
+    /// <remarks>
+    /// The array should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(uint[] items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a list of unsigned 32-bit integers.
+    /// </summary>
+    /// <remarks>
+    /// The list should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(List<uint> items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a signed 64-bit integer array.
+    /// </summary>
+    /// <remarks>
+    /// The array should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(long[] items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a list of signed 64-bit integers.
+    /// </summary>
+    /// <remarks>
+    /// The list should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(List<long> items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from an unsigned 64-bit integer array.
+    /// </summary>
+    /// <remarks>
+    /// The array should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(ulong[] items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a list of unsigned 64-bit integers.
+    /// </summary>
+    /// <remarks>
+    /// The list should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(List<ulong> items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a double array.
+    /// </summary>
+    /// <remarks>
+    /// The array should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(double[] items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a list of doubles.
+    /// </summary>
+    /// <remarks>
+    /// The list should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(List<double> items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from an <see cref="ObjectPath"/> array.
+    /// </summary>
+    /// <remarks>
+    /// The array should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(ObjectPath[] items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a list of <see cref="ObjectPath"/> values.
+    /// </summary>
+    /// <remarks>
+    /// The list should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(List<ObjectPath> items)
     {
         ThrowIfNull(items, nameof(items));
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a string array.
+    /// </summary>
+    /// <remarks>
+    /// The array should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(string[] items)
     {
         ThrowIfNull(items, nameof(items));
@@ -1056,7 +1330,12 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         }
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a list of strings.
+    /// </summary>
+    /// <remarks>
+    /// The list should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(List<string> items)
     {
         ThrowIfNull(items, nameof(items));
@@ -1066,7 +1345,12 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         }
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array Of Variant.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a <see cref="VariantValue"/> array.
+    /// </summary>
+    /// <remarks>
+    /// The array should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue ArrayOfVariant(VariantValue[] items)
     {
         ThrowIfNull(items, nameof(items));
@@ -1076,7 +1360,12 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         }
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array Of Variant.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a list of <see cref="VariantValue"/> values.
+    /// </summary>
+    /// <remarks>
+    /// The list should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue ArrayOfVariant(List<VariantValue> items)
     {
         ThrowIfNull(items, nameof(items));
@@ -1086,10 +1375,20 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         }
         return new VariantValue(items, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a list of Unix file descriptor handles.
+    /// </summary>
+    /// <remarks>
+    /// The list should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(List<SafeHandle> items)
         => Array(items.ToArray());
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a Unix file descriptor handle array.
+    /// </summary>
+    /// <remarks>
+    /// The array should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(SafeHandle[] items)
     {
         ThrowIfNull(items, nameof(items));
@@ -1107,10 +1406,20 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         }
         return new VariantValue(VariantValueType.UnixFd, itemSignature: null, values, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a list of <see cref="LinuxDBus.Signature"/> values.
+    /// </summary>
+    /// <remarks>
+    /// The list should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(List<Signature> items)
         => Array(items.ToArray());
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a <see cref="LinuxDBus.Signature"/> array.
+    /// </summary>
+    /// <remarks>
+    /// The array should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(Signature[] items)
     {
         ThrowIfNull(items, nameof(items));
@@ -1121,10 +1430,20 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         }
         return new VariantValue(VariantValueType.Signature, itemSignature: null, values, nesting: 0);
     }
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a list of boolean values.
+    /// </summary>
+    /// <remarks>
+    /// The list should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(List<bool> items)
         => Array(items.ToArray());
-    /// <summary>Array.</summary>
+    /// <summary>
+    /// Creates an array <see cref="VariantValue"/> from a boolean array.
+    /// </summary>
+    /// <remarks>
+    /// The array should not be mutated after creation because it may be stored directly in the VariantValue without copying.
+    /// </remarks>
     public static VariantValue Array(bool[] items)
     {
         ThrowIfNull(items, nameof(items));
@@ -1386,12 +1705,12 @@ public readonly struct VariantValue : IEquatable<VariantValue>
 
         private static long GetStructVariantMask(ReadOnlySpan<byte> signature)
         {
-            signature = signature.Slice(1, signature.Length - 1);
+            signature = signature.Slice(1, signature.Length - 2);
             int i = 0;
             long mask = 0;
             while (TryReadSingleCompleteType(ref signature, out ReadOnlySpan<byte> itemSignature))
             {
-                if (itemSignature.SequenceEqual(CodeBrix.Platform.LinuxDBus.Signature.Variant))
+                if (itemSignature.SequenceEqual(LinuxDBus.Signature.Variant))
                 {
                     mask |= 1L << i;
                 }
@@ -1456,7 +1775,7 @@ public readonly struct VariantValue : IEquatable<VariantValue>
                 }
                 else
                 {
-                    VariantValue item = (vv._o as IList<VariantValue>)![0];
+                    VariantValue item = (vv._o as IList<VariantValue>)[0];
                     SignatureCheck sigCheck = new(itemSignature);
                     sigCheck.ThrowIfNoMatch(item);
                     return;
@@ -1475,7 +1794,7 @@ public readonly struct VariantValue : IEquatable<VariantValue>
                 }
                 else
                 {
-                    KeyValuePair<VariantValue, VariantValue> pair = (vv._o as KeyValuePair<VariantValue, VariantValue>[])![0];
+                    KeyValuePair<VariantValue, VariantValue> pair = (vv._o as KeyValuePair<VariantValue, VariantValue>[])[0];
                     SignatureCheck sigCheck = new(valueSignature);
                     sigCheck.ThrowIfNoMatch(pair.Value);
                     return;
@@ -1563,15 +1882,24 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         return length != 0;
     }
 
-    /// <summary>Item Type.</summary>
+    /// <summary>
+    /// Gets the type of array items for a <see cref="VariantValueType.Array"/> type.
+    /// </summary>
+    /// <returns>The item type, or <see cref="VariantValueType.Invalid"/> if this is not an array.</returns>
     public VariantValueType ItemType
         => DetermineInnerType(VariantValueType.Array, ArrayItemTypeShift);
 
-    /// <summary>Key Type.</summary>
+    /// <summary>
+    /// Gets the type of dictionary keys for a <see cref="VariantValueType.Dictionary"/> type.
+    /// </summary>
+    /// <returns>The key type, or <see cref="VariantValueType.Invalid"/> if this is not a dictionary.</returns>
     public VariantValueType KeyType
         => DetermineInnerType(VariantValueType.Dictionary, DictionaryKeyTypeShift);
 
-    /// <summary>Value Type.</summary>
+    /// <summary>
+    /// Gets the type of dictionary values for a <see cref="VariantValueType.Dictionary"/> type.
+    /// </summary>
+    /// <returns>The value type, or <see cref="VariantValueType.Invalid"/> if this is not a dictionary.</returns>
     public VariantValueType ValueType
         => DetermineInnerType(VariantValueType.Dictionary, DictionaryValueTypeShift);
 
@@ -1579,7 +1907,7 @@ public readonly struct VariantValue : IEquatable<VariantValue>
     internal VariantValueType GetStructFieldType(int index)
     {
         EnsureTypeIs(VariantValueType.Struct);
-        if (index < 0 || index > UnsafeCount)
+        if (index < 0 || index >= UnsafeCount)
         {
             throw new IndexOutOfRangeException();
         }
@@ -1679,11 +2007,16 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         throw new InvalidOperationException($"Type {from} can not be retrieved as {string.Join("/", to)}.");
     }
 
-    /// <summary>To String.</summary>
+    /// <summary>
+    /// Returns a string representation of this variant value.
+    /// </summary>
     public override string ToString()
         => ToString(includeTypeSuffix: true);
 
-    /// <summary>To String.</summary>
+    /// <summary>
+    /// Returns a string representation of this variant value.
+    /// </summary>
+    /// <param name="includeTypeSuffix">Whether to include type information in the string.</param>
     public string ToString(bool includeTypeSuffix)
     {
         // This is implemented so something user-friendly shows in the debugger.
@@ -1746,19 +2079,25 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         {
             0 => $"[{type}{suffix}]",
             1 => $"[{nameof(VariantValueType.Variant)}<{type}{suffix}>]",
-            _ => $"[{nameof(VariantValueType.Variant)}^{nesting}<{type}{suffix}]>"
+            _ => $"[{nameof(VariantValueType.Variant)}^{nesting}<{type}{suffix}>]"
         };
     }
 
-    /// <summary>operator ==.</summary>
+    /// <summary>
+    /// Determines whether two <see cref="VariantValue"/> instances are equal.
+    /// </summary>
     public static bool operator==(VariantValue lhs, VariantValue rhs)
         => lhs.Equals(rhs);
 
-    /// <summary>operator !=.</summary>
+    /// <summary>
+    /// Determines whether two <see cref="VariantValue"/> instances are not equal.
+    /// </summary>
     public static bool operator!=(VariantValue lhs, VariantValue rhs)
         => !lhs.Equals(rhs);
 
-    /// <summary>Equals.</summary>
+    /// <summary>
+    /// Determines whether this instance and a specified object are equal.
+    /// </summary>
     public override bool Equals(object obj)
     {
         if (obj is not null && obj.GetType() == typeof(VariantValue))
@@ -1768,13 +2107,17 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         return false;
     }
 
-    /// <summary>Get Hash Code.</summary>
+    /// <summary>
+    /// Returns the hash code for this instance.
+    /// </summary>
     public override int GetHashCode()
     {
         return HashCode.Combine(_l, _o);
     }
 
-    /// <summary>Equals.</summary>
+    /// <summary>
+    /// Determines whether this instance and another <see cref="VariantValue"/> are equal.
+    /// </summary>
     public bool Equals(VariantValue other)
     {
         if (_l != other._l)
@@ -1826,7 +2169,7 @@ public readonly struct VariantValue : IEquatable<VariantValue>
         nesting += nestingOffset;
         while (nesting > 1)
         {
-            writer.WriteSignature(global::CodeBrix.Platform.LinuxDBus.Signature.Variant);
+            writer.WriteSignature(LinuxDBus.Signature.Variant);
             nesting--;
         }
         if (nesting == 1)
@@ -1874,10 +2217,7 @@ public readonly struct VariantValue : IEquatable<VariantValue>
                 break;
             case VariantValueType.UnixFd:
                 SafeHandle handle = UnsafeReadHandle<Microsoft.Win32.SafeHandles.SafeFileHandle>();
-                if (handle is null)
-                {
-                    throw new InvalidOperationException("Handle already read");
-                }
+                writer.WriteHandle(handle);
                 break;
             case VariantValueType.Array:
                 WriteArrayTo(ref writer);
@@ -2015,7 +2355,7 @@ public readonly struct VariantValue : IEquatable<VariantValue>
                 VariantValueType itemType = UnsafeDetermineInnerType(ArrayItemTypeShift);
                 if (!TryAppendSignatureFromMetadata(signature, ref length, itemType))
                 {
-                    VariantValue vv = (_o as IList<VariantValue>)![0];
+                    VariantValue vv = (_o as IList<VariantValue>)[0];
                     length += vv.AppendTypeSignature(signature.Slice(length));
                 }
                 return length;
@@ -2033,7 +2373,7 @@ public readonly struct VariantValue : IEquatable<VariantValue>
                     }
                     else
                     {
-                        VariantValue vv = (_o as VariantValue[])![i];
+                        VariantValue vv = (_o as VariantValue[])[i];
                         length += vv.AppendTypeSignature(signature.Slice(length));
                     }
                 }
@@ -2049,7 +2389,7 @@ public readonly struct VariantValue : IEquatable<VariantValue>
                 VariantValueType valueType = UnsafeDetermineInnerType(DictionaryValueTypeShift);
                 if (!TryAppendSignatureFromMetadata(signature, ref length, valueType))
                 {
-                    VariantValue vv = (_o as KeyValuePair<VariantValue, VariantValue>[])![0].Value;
+                    VariantValue vv = (_o as KeyValuePair<VariantValue, VariantValue>[])[0].Value;
                     length += vv.AppendTypeSignature(signature.Slice(length));
                 }
                 signature[length++] = (byte)'}';

@@ -14,9 +14,19 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
-/// <summary>Disconnected Exception.</summary>
-public class DisconnectedException : Exception
+
+/// <summary>
+/// Exception thrown when an operation fails because the connection was disconnected.
+/// </summary>
+/// <remarks>
+/// The <see cref="Exception.InnerException"/> indicates the reason for the disconnect.
+/// </remarks>
+[Obsolete("Use DBusConnectionClosedException instead.")]
+public class DisconnectedException : DBusConnectionClosedException
 {
     internal DisconnectedException(Exception innerException) : base(innerException.Message, innerException)
+    { }
+
+    internal DisconnectedException(string message) : base(message)
     { }
 }

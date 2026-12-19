@@ -1,0 +1,17 @@
+# Line endings: LF, everywhere, on every platform.
+#
+# The committed blobs are already LF. This rule only stops a checkout (for
+# example Git for Windows with core.autocrlf=true) from expanding them to CRLF,
+# so a clone on Windows or macOS builds and tests exactly what is committed.
+* text=auto eol=lf
+
+# Never touched. An image or a native/packaged binary with newline translation
+# applied to it is silently corrupt, so these are declared rather than left to
+# git's heuristic.
+*.png   binary
+*.nupkg binary
+*.snupkg binary
+*.dll   binary
+*.pdb   binary
+*.so    binary
+*.dylib binary

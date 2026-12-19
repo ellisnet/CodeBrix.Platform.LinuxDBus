@@ -13,9 +13,16 @@ using System.Threading;
 using System.Threading.Tasks;
 using Nerdbank.Streams;
 
-#pragma warning disable CS0618 // Variant is internally used despite being [Obsolete] in Release
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
-/// <summary>Signature.</summary>
+
+#pragma warning disable CS0618 // the library uses its own [Obsolete] legacy API, kept for 0.21.3 compatibility
+
+/// <summary>
+/// Represents a D-Bus type signature.
+/// </summary>
+/// <remarks>
+/// No validation is performed on the signature value.
+/// </remarks>
 public readonly struct Signature
 {
     private readonly byte[] _value;
@@ -43,15 +50,29 @@ public readonly struct Signature
     public Signature(string value)
         => _value = Encoding.UTF8.GetBytes(value);
 
-    /// <summary>Initializes a new instance.</summary>
+    /// <summary>
+    /// Initializes a new instance of the Signature struct.
+    /// </summary>
+    /// <param name="value">The signature bytes.</param>
+    /// <remarks>
+    /// No validation is performed on the signature value.
+    /// </remarks>
     public Signature(ReadOnlySpan<byte> value)
         => _value = value.ToArray();
 
-    /// <summary>To String.</summary>
+    /// <summary>
+    /// Returns the string representation of the signature.
+    /// </summary>
     public override string ToString()
         => Encoding.UTF8.GetString(Data);
 
-    /// <summary>implicit operator Signature.</summary>
+    /// <summary>
+    /// Implicitly converts a byte span to a Signature.
+    /// </summary>
+    /// <param name="value">The byte span to convert.</param>
+    /// <remarks>
+    /// No validation is performed on the signature value.
+    /// </remarks>
     public static implicit operator Signature(ReadOnlySpan<byte> value)
         => new Signature(value);
 

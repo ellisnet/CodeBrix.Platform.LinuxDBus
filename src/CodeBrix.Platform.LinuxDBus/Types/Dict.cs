@@ -1,7 +1,7 @@
-using System.Collections;
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -15,22 +15,35 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
 // Using obsolete generic write members
 #pragma warning disable CS0618
 
-/// <summary>Dict.</summary>
+/// <summary>
+/// Strongly-typed <see cref="IDictionary{TKey, TValue}"/> that can be converted to a <see cref="VariantValueType.Dictionary"/> <see cref="VariantValue"/>.
+/// </summary>
+/// <remarks>
+/// Supported types for keys and values: <see cref="byte"/>, <see cref="bool"/>, <see cref="short"/>, <see cref="ushort"/>, <see cref="int"/>, <see cref="uint"/>, <see cref="long"/>, <see cref="ulong"/>, <see cref="double"/>, <see cref="string"/>, <see cref="ObjectPath"/>, <see cref="Signature"/>, <see cref="SafeHandle"/>, <see cref="VariantValue"/>, <see cref="Array{T}"/>, <see cref="Dict{TKey, TValue}"/>, and <c>Struct</c> types.
+/// </remarks>
+/// <typeparam name="TKey">The type of keys in the dictionary.</typeparam>
+/// <typeparam name="TValue">The type of values in the dictionary.</typeparam>
 public sealed class Dict<TKey, TValue> : IDBusWritable, IDictionary<TKey, TValue>, IVariantValueConvertable
     where TKey : notnull
     where TValue : notnull
 {
     private readonly Dictionary<TKey, TValue> _dict;
 
-    /// <summary>Dict.</summary>
+    /// <summary>
+    /// Initializes a new instance of the Dict class.
+    /// </summary>
     public Dict() :
         this(new Dictionary<TKey, TValue>())
     { }
 
-    /// <summary>Dict.</summary>
+    /// <summary>
+    /// Initializes a new instance of the Dict class from an existing dictionary.
+    /// </summary>
+    /// <param name="dictionary">The dictionary to copy elements from.</param>
     public Dict(IDictionary<TKey, TValue> dictionary) :
         this(new Dictionary<TKey, TValue>(dictionary))
     { }
@@ -57,35 +70,35 @@ public sealed class Dict<TKey, TValue> : IDBusWritable, IDictionary<TKey, TValue
 
     ICollection<TValue> IDictionary<TKey, TValue>.Values => _dict.Values;
 
-    /// <summary>Count.</summary>
+    /// <inheritdoc/>
     public int Count => _dict.Count;
 
-    /// <summary>this[T Key].</summary>
+    /// <inheritdoc/>
     public TValue this[TKey key]
     {
         get => _dict[key];
         set => _dict[key] = value;
     }
 
-    /// <summary>Add.</summary>
+    /// <inheritdoc/>
     public void Add(TKey key, TValue value)
         => _dict.Add(key, value);
 
-    /// <summary>Contains Key.</summary>
+    /// <inheritdoc/>
     public bool ContainsKey(TKey key)
         => _dict.ContainsKey(key);
 
-    /// <summary>Remove.</summary>
+    /// <inheritdoc/>
     public bool Remove(TKey key)
         => _dict.Remove(key);
 
-    /// <summary>Try Get Value.</summary>
+    /// <inheritdoc/>
     public bool TryGetValue(TKey key,
                             [MaybeNullWhen(false)]
                             out TValue value)
         => _dict.TryGetValue(key, out value);
 
-    /// <summary>Clear.</summary>
+    /// <inheritdoc/>
     public void Clear()
         => _dict.Clear();
 
@@ -109,11 +122,14 @@ public sealed class Dict<TKey, TValue> : IDBusWritable, IDictionary<TKey, TValue
     IEnumerator IEnumerable.GetEnumerator()
         => _dict.GetEnumerator();
 
-    /// <summary>implicit operator Variant Value.</summary>
+    /// <summary>
+    /// Implicitly converts a Dict to a VariantValue.
+    /// </summary>
+    /// <param name="value">The dictionary to convert.</param>
     public static implicit operator VariantValue(Dict<TKey, TValue> value)
         => value.AsVariantValue();
 
-    /// <summary>As Variant Value.</summary>
+    /// <inheritdoc/>
     public VariantValue AsVariantValue()
     {
         Span<byte> buffer = stackalloc byte[ProtocolConstants.MaxSignatureLength];

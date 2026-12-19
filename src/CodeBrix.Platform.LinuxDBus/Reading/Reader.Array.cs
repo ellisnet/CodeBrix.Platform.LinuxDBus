@@ -14,62 +14,91 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
-/// <summary>Reader.</summary>
+
 public ref partial struct Reader
 {
-    /// <summary>Read Array Of Byte.</summary>
+    /// <summary>
+    /// Reads an array of bytes.
+    /// </summary>
     public byte[] ReadArrayOfByte()
         => ReadArrayOfNumeric<byte>();
 
-    /// <summary>Read Array Of Bool.</summary>
+    /// <summary>
+    /// Reads an array of booleans.
+    /// </summary>
     public bool[] ReadArrayOfBool()
         => ReadArrayOfT<bool>();
 
-    /// <summary>Read Array Of Int16.</summary>
+    /// <summary>
+    /// Reads an array of signed 16-bit integers.
+    /// </summary>
     public short[] ReadArrayOfInt16()
         => ReadArrayOfNumeric<short>();
 
-    /// <summary>Read Array Of U Int16.</summary>
+    /// <summary>
+    /// Reads an array of unsigned 16-bit integers.
+    /// </summary>
     public ushort[] ReadArrayOfUInt16()
         => ReadArrayOfNumeric<ushort>();
 
-    /// <summary>Read Array Of Int32.</summary>
+    /// <summary>
+    /// Reads an array of signed 32-bit integers.
+    /// </summary>
     public int[] ReadArrayOfInt32()
         => ReadArrayOfNumeric<int>();
 
-    /// <summary>Read Array Of U Int32.</summary>
+    /// <summary>
+    /// Reads an array of unsigned 32-bit integers.
+    /// </summary>
     public uint[] ReadArrayOfUInt32()
         => ReadArrayOfNumeric<uint>();
 
-    /// <summary>Read Array Of Int64.</summary>
+    /// <summary>
+    /// Reads an array of signed 64-bit integers.
+    /// </summary>
     public long[] ReadArrayOfInt64()
         => ReadArrayOfNumeric<long>();
 
-    /// <summary>Read Array Of U Int64.</summary>
+    /// <summary>
+    /// Reads an array of unsigned 64-bit integers.
+    /// </summary>
     public ulong[] ReadArrayOfUInt64()
         => ReadArrayOfNumeric<ulong>();
 
-    /// <summary>Read Array Of Double.</summary>
+    /// <summary>
+    /// Reads an array of double values.
+    /// </summary>
     public double[] ReadArrayOfDouble()
         => ReadArrayOfNumeric<double>();
 
-    /// <summary>Read Array Of String.</summary>
+    /// <summary>
+    /// Reads an array of strings.
+    /// </summary>
     public string[] ReadArrayOfString()
         => ReadArrayOfT<string>();
 
-    /// <summary>Read Array Of Object Path.</summary>
+    /// <summary>
+    /// Reads an array of object paths.
+    /// </summary>
     public ObjectPath[] ReadArrayOfObjectPath()
         => ReadArrayOfT<ObjectPath>();
 
-    /// <summary>Read Array Of Signature.</summary>
+    /// <summary>
+    /// Reads an array of signatures.
+    /// </summary>
     public Signature[] ReadArrayOfSignature()
         => ReadArrayOfT<Signature>();
 
-    /// <summary>Read Array Of Variant Value.</summary>
+    /// <summary>
+    /// Reads an array of variant values.
+    /// </summary>
     public VariantValue[] ReadArrayOfVariantValue()
         => ReadArrayOfT<VariantValue>();
 
-    /// <summary>Read Array Of Handle.</summary>
+    /// <summary>
+    /// Reads an array of Unix file descriptor handles.
+    /// </summary>
+    /// <typeparam name="T">The SafeHandle type to read.</typeparam>
     public T[] ReadArrayOfHandle<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)]T>() where T : SafeHandle, new()
         => ReadArrayOfT<T>();
 
@@ -86,18 +115,22 @@ public ref partial struct Reader
 
     private unsafe T[] ReadArrayOfNumeric<T>() where T : unmanaged
     {
-        int length = ReadInt32();
+        uint length = ReadUInt32();
+        if (length > ProtocolConstants.MaxArrayLength)
+        {
+            ThrowHelper.ThrowReaderArrayLengthExceeded(length);
+        }
         if (sizeof(T) > 4)
         {
             AlignReader(sizeof(T));
         }
-        T[] array = new T[length / sizeof(T)];
+        T[] array = new T[length / (uint)sizeof(T)];
         bool dataRead = _reader.TryCopyTo(MemoryMarshal.AsBytes(array.AsSpan()));
         if (!dataRead)
         {
-            ThrowHelper.ThrowIndexOutOfRange();
+            ThrowHelper.ThrowReaderUnexpectedEndOfData();
         }
-        _reader.Advance(sizeof(T) * array.Length);
+        _reader.Advance(sizeof(T) * array.Length); // TryCopyTo succeeded, data is available
         if (sizeof(T) > 1 && ReverseEndianness)
         {
             if (sizeof(T) == 2)

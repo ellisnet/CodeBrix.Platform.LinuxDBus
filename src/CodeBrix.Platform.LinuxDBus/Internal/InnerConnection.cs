@@ -1,6 +1,3 @@
-using System.Net;
-using System.Net.Sockets;
-using System.Threading.Tasks.Sources;
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
@@ -9,18 +6,30 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Threading.Tasks.Sources;
 using Nerdbank.Streams;
 
-#pragma warning disable VSTHRD100 // Avoid "async void" methods
-
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
-class DBusConnection : IDisposable
+
+#pragma warning disable CS0618 // the library uses its own [Obsolete] legacy API, kept for 0.21.3 compatibility
+
+class InnerConnection : IDisposable
 {
+    private static ObserverFlags DelayedCompletion => (ObserverFlags)(1 << 31);
+    private static ObserverFlags IsExecutingHandlerFlag => (ObserverFlags)(1 << 30);
+    private static ObserverFlags StopOnOwnerChanged => (ObserverFlags)(1 << 29);
+
+    private static readonly ObjectDisposedException ObserverDisposedExceptionSingleton = new ObserverDisposedException();
+    private static readonly DBusOwnerChangedException OwnerChangedExceptionSingleton = new DBusOwnerChangedException();
+    private static readonly DBusConnectionClosedException DisconnectedExceptionSingleton = new DisconnectedException("The connection was disconnected.");
+
     private delegate void MessageReceivedHandler(Exception exception, Message message, object state);
 
     sealed class MyValueTaskSource<T> : IValueTaskSource<T>, IValueTaskSource
@@ -54,7 +63,7 @@ class DBusConnection : IDisposable
         void IValueTaskSource.GetResult(short token) => _core.GetResult(token);
     }
 
-    enum ConnectionState
+    enum DBusConnectionState
     {
         Created,
         Connecting,
@@ -87,81 +96,110 @@ class DBusConnection : IDisposable
         private readonly object _state3;
     }
 
-    sealed class SenderName
+    internal sealed class ObservedName
     {
         private object _object;
+        private string _serviceName;
+        private string _ownerIdentifier;
+        private List<Observer> _ownerChangedObservers;
+        private TaskCompletionSource<string> _ownerChangedTcs;
 
-        public ReadOnlySpan<byte> Name => _object as byte[];
+        public ReadOnlySpan<byte> UniqueName => _object as byte[];
+        public string OwnerIdentifier => _ownerIdentifier;
+        public string ServiceName => _serviceName;
 
         public Task ResolveUniqueName => _object as Task ?? Task.CompletedTask;
 
-        public SenderName(byte[] name)
+        public ObservedName(string serviceName)
         {
-            _object = name;
+            _serviceName = serviceName;
         }
 
-        public SenderName()
-        { }
-
-        public void SetName(byte[] name)
+        public (string oldOwnerIdentifier, string newOwnerIdentifier) SetName(byte[] uniqueName)
         {
-            _object = name;
+            string oldOwnerIdentifier = _ownerIdentifier;
+            if (UniqueName.SequenceEqual(uniqueName))
+            {
+                return (oldOwnerIdentifier, oldOwnerIdentifier);
+            }
+
+            _object = uniqueName;
+            _ownerIdentifier = uniqueName.Length == 0 || _serviceName is null ? null : BusName.FormatOwnerIdentifier(uniqueName, _serviceName, Stopwatch.GetTimestamp());
+
+            var tcs = _ownerChangedTcs;
+            if (tcs is not null)
+            {
+                _ownerChangedTcs = null;
+                tcs.TrySetResult(_ownerIdentifier);
+            }
+
+            return (oldOwnerIdentifier, _ownerIdentifier);
         }
 
         internal void SetTask(Task task)
         {
             _object = task;
         }
-    }
 
-    delegate void MessageHandlerDelegate4(Exception exception, Message message, object state1, object state2, object state3, object state4);
-
-    readonly struct MessageHandler4
-    {
-        public MessageHandler4(MessageHandlerDelegate4 handler, object state1 = null, object state2 = null, object state3 = null, object state4 = null)
+        public void AddOwnerChangedObserver(Observer observer)
         {
-            _delegate = handler;
-            _state1 = state1;
-            _state2 = state2;
-            _state3 = state3;
-            _state4 = state4;
+            _ownerChangedObservers ??= new();
+            _ownerChangedObservers.Add(observer);
         }
 
-        public void Invoke(Exception exception, Message message)
+        public void RemoveOwnerChangedObserver(Observer observer)
         {
-            _delegate(exception, message, _state1, _state2, _state3, _state4);
+            _ownerChangedObservers?.Remove(observer);
         }
 
-        public bool HasValue => _delegate is not null;
+        public List<Observer> TakeOwnerChangedObservers()
+        {
+            var list = _ownerChangedObservers;
+            _ownerChangedObservers = null;
+            return list;
+        }
 
-        private readonly MessageHandlerDelegate4 _delegate;
-        private readonly object _state1;
-        private readonly object _state2;
-        private readonly object _state3;
-        private readonly object _state4;
+        public TaskCompletionSource<string> GetOrCreateOwnerChangedTcs()
+        {
+            _ownerChangedTcs ??= new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            return _ownerChangedTcs;
+        }
+
+        public void OwnerChangedTcsSetDisconnected(Exception disconnectReason)
+        {
+            TakeOwnerChangedTcs()?.TrySetException(new DisconnectedException(disconnectReason));
+        }
+
+        private TaskCompletionSource<string> TakeOwnerChangedTcs()
+        {
+            var tcs = _ownerChangedTcs;
+            _ownerChangedTcs = null;
+            return tcs;
+        }
     }
 
-    private readonly object _gate = new object();
-    private readonly Connection _parentConnection;
+    private readonly Lock _gate = new();
+    private readonly DBusConnection _parentDBusConnection;
     private readonly Dictionary<uint, MessageHandler> _pendingCalls;
     private readonly CancellationTokenSource _connectCts;
     private readonly Dictionary<string, Watcher> _watchers;
-    private readonly Dictionary<byte[], SenderName> _nameOwners; // maps a (well-known) name to a unique name (that owns the well-known name).
+    private readonly Dictionary<byte[], ObservedName> _observedNames; // tracks the current owner of a service name
     private readonly List<Observer> _matchedObservers;
     private readonly PathNodeDictionary _pathNodes;
     private readonly string _machineId;
+    private readonly HashSet<string> _currentOwnerIdentifiers;
+    private Dictionary<string, ServiceNameRegistration> _serviceNameRegistrations;
 
     private IMessageStream _messageStream;
-    private ConnectionState _state;
+    private DBusConnectionState _state;
     private Exception _disconnectReason;
     private string _localName;
-    private Message _currentMessage;
-    private Observer _currentObserver;
-    private SynchronizationContext _currentSynchronizationContext;
     private TaskCompletionSource<Exception> _disconnectedTcs;
     private CancellationTokenSource _abortedCts;
     private bool _isMonitor;
     private Action<Exception, DisposableMessage> _monitorHandler;
+
+    internal DBusConnection Connection => _parentDBusConnection;
 
     public string UniqueName => _localName;
 
@@ -173,9 +211,9 @@ class DBusConnection : IDisposable
 
     public bool RemoteIsBus => _localName is not null;
 
-    public DBusConnection(Connection parent, string machineId)
+    public InnerConnection(DBusConnection parent, string machineId)
     {
-        _parentConnection = parent;
+        _parentDBusConnection = parent;
         _connectCts = new();
         _pendingCalls = new();
         _watchers = new();
@@ -183,7 +221,8 @@ class DBusConnection : IDisposable
         _pathNodes = new();
         _machineId = machineId;
         _abortedCts = new();
-        _nameOwners = new(new ByteArrayComparer());
+        _observedNames = new(new ByteArrayComparer());
+        _currentOwnerIdentifiers = new();
     }
 
     // For tests.
@@ -192,15 +231,15 @@ class DBusConnection : IDisposable
         _messageStream = stream;
 
         stream.ReceiveMessages(
-                    static (Exception exception, Message message, DBusConnection connection) =>
+                    static (Exception exception, Message message, InnerConnection connection) =>
                         connection.HandleMessages(exception, message), this);
 
-        _state = ConnectionState.Connected;
+        _state = DBusConnectionState.Connected;
     }
 
     public async ValueTask ConnectAsync(string address, string userId, bool supportsFdPassing, CancellationToken cancellationToken)
     {
-        _state = ConnectionState.Connecting;
+        _state = DBusConnectionState.Connecting;
         Exception firstException = null;
 
         AddressParser.AddressEntry addr = default;
@@ -239,7 +278,7 @@ class DBusConnection : IDisposable
                 MessageStream stream;
                 lock (_gate)
                 {
-                    if (_state != ConnectionState.Connecting)
+                    if (_state != DBusConnectionState.Connecting)
                     {
                         throw new DisconnectedException(DisconnectReason);
                     }
@@ -249,16 +288,16 @@ class DBusConnection : IDisposable
                 await stream.DoClientAuthAsync(guid, userId, supportsFdPassing).ConfigureAwait(false);
 
                 stream.ReceiveMessages(
-                    static (Exception exception, Message message, DBusConnection connection) =>
+                    static (Exception exception, Message message, InnerConnection connection) =>
                         connection.HandleMessages(exception, message), this);
 
                 lock (_gate)
                 {
-                    if (_state != ConnectionState.Connecting)
+                    if (_state != DBusConnectionState.Connecting)
                     {
                         throw new DisconnectedException(DisconnectReason);
                     }
-                    _state = ConnectionState.Connected;
+                    _state = DBusConnectionState.Connected;
                 }
 
                 _localName = await GetLocalNameAsync().ConfigureAwait(false);
@@ -282,7 +321,7 @@ class DBusConnection : IDisposable
 
     public async ValueTask ConnectAsync(Stream stream, string userId, CancellationToken cancellationToken)
     {
-        _state = ConnectionState.Connecting;
+        _state = DBusConnectionState.Connecting;
 
         try
         {
@@ -292,16 +331,16 @@ class DBusConnection : IDisposable
             await messageStream.DoClientAuthAsync(default(Guid), userId, supportsFdPassing: false).ConfigureAwait(false);
 
             messageStream.ReceiveMessages(
-                static (Exception exception, Message message, DBusConnection connection) =>
+                static (Exception exception, Message message, InnerConnection connection) =>
                     connection.HandleMessages(exception, message), this);
 
             lock (_gate)
             {
-                if (_state != ConnectionState.Connecting)
+                if (_state != DBusConnectionState.Connecting)
                 {
                     throw new DisconnectedException(DisconnectReason);
                 }
-                _state = ConnectionState.Connected;
+                _state = DBusConnectionState.Connected;
             }
 
             _localName = await GetLocalNameAsync().ConfigureAwait(false);
@@ -367,16 +406,15 @@ class DBusConnection : IDisposable
             Debug.Assert(message is not null);
             try
             {
-                bool returnMessageToPool = true;
                 MessageHandler pendingCall = default;
-                IMethodHandler methodHandler = null;
+                IPathMethodHandler methodHandler = null;
                 Action<Exception, DisposableMessage> monitor = null;
-                bool isMethodCall = message.MessageType == MessageType.MethodCall;
                 MethodContext methodContext = null;
+                List<Observer> ownerChangedObservers = null;
 
                 lock (_gate)
                 {
-                    if (_state == ConnectionState.Disconnected)
+                    if (_state == DBusConnectionState.Disconnected)
                     {
                         return;
                     }
@@ -389,7 +427,7 @@ class DBusConnection : IDisposable
                             message.Interface.SequenceEqual("org.freedesktop.DBus"u8) &&
                             message.Sender.SequenceEqual("org.freedesktop.DBus"u8))
                         {
-                            HandleDBusInterfaceSignal(message);
+                            ownerChangedObservers = HandleDBusInterfaceSignal(message);
                         }
 
                         if (message.ReplySerial.HasValue)
@@ -405,23 +443,20 @@ class DBusConnection : IDisposable
                             }
                         }
 
-                        if (isMethodCall)
+                        if (message.MessageType == MessageType.MethodCall)
                         {
-                            methodContext = new MethodContext(_parentConnection, message, _abortedCts.Token); // TODO: pool.
+                            // This is a small object. We don't pool it to avoid re-use issues.
+                            methodContext = new MethodContext(this, message, _abortedCts.Token);
 
                             if (message.PathIsSet)
                             {
-                                if (_pathNodes.TryGetValue(message.PathAsString, out PathNode node))
+                                _pathNodes.TryGetValue(message.PathAsString, out methodHandler, out PathNode node);
+                                // Track the child name list for nodes that don't have handlers to reply below
+                                // or for nodes that don't handle child paths to include them when they call ReplyIntrospectXml.
+                                // Handlers that handle child paths are expected to provide the child names when calling ReplyIntrospectXml.
+                                if (node is not null && methodHandler?.HandlesChildPaths != true && methodContext.IsDBusIntrospectRequest)
                                 {
-                                    methodHandler = node.MethodHandler;
-
-                                    bool isDBusIntrospect = message.Member.SequenceEqual("Introspect"u8) &&
-                                                            message.Interface.SequenceEqual("org.freedesktop.DBus.Introspectable"u8);
-                                    methodContext.IsDBusIntrospectRequest = isDBusIntrospect;
-                                    if (isDBusIntrospect)
-                                    {
-                                        node.CopyChildNamesTo(methodContext);
-                                    }
+                                    node.SetIntrospectChildNames(methodContext);
                                 }
                             }
                         }
@@ -434,13 +469,20 @@ class DBusConnection : IDisposable
                     {
                         if (_monitorHandler is not null)
                         {
-                            returnMessageToPool = false;
                             monitor(null, new DisposableMessage(message));
                         }
                     }
                 }
                 else
                 {
+                    if (ownerChangedObservers is not null)
+                    {
+                        foreach (var observer in ownerChangedObservers)
+                        {
+                            observer.Dispose(OwnerChangedExceptionSingleton, emit: observer.EmitOnOwnerChanged);
+                        }
+                    }
+
                     if (_matchedObservers.Count != 0)
                     {
                         foreach (var observer in _matchedObservers)
@@ -455,34 +497,44 @@ class DBusConnection : IDisposable
                         pendingCall.Invoke(null, message);
                     }
 
-                    if (isMethodCall)
+                    if (methodContext is not null)
                     {
-                        Debug.Assert(methodContext is not null);
-                        if (methodHandler is not null)
+                        // Suppress methodContext nullability warnings.
+                        try
                         {
-// Suppress methodContext nullability warnings.
-                            bool runHandlerSynchronously = methodHandler.RunMethodHandlerSynchronously(message);
-                            if (runHandlerSynchronously)
+                            if (methodContext.IsPeerInterface)
+                            {
+                                HandlePeerInterface(methodContext);
+                            }
+                            else if (methodHandler is not null)
                             {
                                 await methodHandler.HandleMethodAsync(methodContext).ConfigureAwait(false);
-                                HandleNoReplySent(methodContext);
                             }
-                            else
+                            else if (methodContext.IntrospectChildNames is not null)
                             {
-                                returnMessageToPool = false;
-                                RunMethodHandler(methodHandler, methodContext);
+                                methodContext.ReplyIntrospectXml(interfaceXmls: []);
                             }
                         }
-                        else
+                        catch (Exception ex)
                         {
-                            HandleNoReplySent(methodContext);
+                            // Fallback for exceptions not handled by the method handler (e.g. custom IPathMethodHandler implementations).
+                            // Generated handlers catch exceptions and send typed error replies themselves.
+                            if (!HandleException(ex, DBusConnection.ExceptionSource.MethodHandler, closeConnection: true))
+                            {
+                                methodContext.ReplyError("org.freedesktop.DBus.Error.Failed", ex.Message);
+                            }
+                        }
+                        finally
+                        {
+                            if (!methodContext.DisposesAsynchronously)
+                            {
+                                methodContext.CanDispose = false; // Ensure the context is no longer disposable by the user.
+                                methodContext.Dispose(force: true);
+                            }
                         }
                     }
-                }
 
-                if (returnMessageToPool)
-                {
-                    message.ReturnToPool();
+                    message.DecrementRef();
                 }
             }
             catch (Exception ex)
@@ -492,82 +544,20 @@ class DBusConnection : IDisposable
         }
     }
 
-    private void HandleNoReplySent(MethodContext context)
+    private void HandlePeerInterface(MethodContext context)
     {
-        if (context.ReplySent || context.NoReplyExpected)
-        {
-            return;
-        }
-
-        if (context.IsDBusIntrospectRequest)
-        {
-            context.ReplyIntrospectXml(interfaceXmls: []);
-            return;
-        }
-
         var request = context.Request;
-
-        if (request.Interface.SequenceEqual("org.freedesktop.DBus.Peer"u8))
+        if (request.Member.SequenceEqual("Ping"u8))
         {
-            if (request.Member.SequenceEqual("Ping"u8))
-            {
-                using var writer = context.CreateReplyWriter(null);
-                context.Reply(writer.CreateMessage());
-                return;
-            }
-            else if (request.Member.SequenceEqual("GetMachineId"u8))
-            {
-                using var writer = context.CreateReplyWriter("s");
-                writer.WriteString(_machineId);
-                context.Reply(writer.CreateMessage());
-                return;
-            }
+            using var writer = context.CreateReplyWriter(null);
+            context.Reply(writer.CreateMessage());
         }
-
-        context.ReplyError("org.freedesktop.DBus.Error.UnknownMethod",
-                           $"Method \"{request.MemberAsString}\" with signature \"{request.SignatureAsString}\" on interface \"{request.InterfaceAsString}\" doesn't exist");
-    }
-
-    private async void RunMethodHandler(IMethodHandler methodHandler, MethodContext context)
-    {
-        try
+        else if (request.Member.SequenceEqual("GetMachineId"u8))
         {
-            await methodHandler.HandleMethodAsync(context).ConfigureAwait(false);
-            HandleNoReplySent(context);
-            context.Request.ReturnToPool();
+            using var writer = context.CreateReplyWriter("s");
+            writer.WriteString(_machineId);
+            context.Reply(writer.CreateMessage());
         }
-        catch (Exception ex)
-        {
-            Disconnect(ex);
-        }
-    }
-
-    private void EmitOnSynchronizationContextHelper(Observer observer, SynchronizationContext synchronizationContext, Message message)
-    {
-        _currentMessage = message;
-        _currentObserver = observer;
-        _currentSynchronizationContext = synchronizationContext;
-
-#pragma warning disable VSTHRD001 // Await JoinableTaskFactory.SwitchToMainThreadAsync() to switch to the UI thread instead of APIs that can deadlock or require specifying a priority.
-        // note: Send blocks the current thread until the SynchronizationContext ran the delegate.
-        synchronizationContext.Send(static o =>
-        {
-            SynchronizationContext previousContext = SynchronizationContext.Current;
-            try
-            {
-                DBusConnection conn = (DBusConnection)o;
-                SynchronizationContext.SetSynchronizationContext(conn._currentSynchronizationContext);
-                conn._currentObserver.InvokeHandler(conn._currentMessage);
-            }
-            finally
-            {
-                SynchronizationContext.SetSynchronizationContext(previousContext);
-            }
-        }, this);
-
-        _currentMessage = null;
-        _currentObserver = null;
-        _currentSynchronizationContext = null;
     }
 
     public void UpdateMethodHandlers<T>(Action<IMethodHandlerDictionary, T> update, T state)
@@ -584,12 +574,13 @@ class DBusConnection : IDisposable
 
         lock (_gate)
         {
-            if (_state == ConnectionState.Disconnected)
+            if (_state == DBusConnectionState.Disconnected)
             {
                 return;
             }
-            _state = ConnectionState.Disconnected;
+            _state = DBusConnectionState.Disconnected;
             monitor = _monitorHandler;
+            _serviceNameRegistrations = null;
         }
 
         Exception disconnectReason = DisconnectReason;
@@ -611,10 +602,8 @@ class DBusConnection : IDisposable
         {
             foreach (var observer in watcher.Observers)
             {
-                bool emitException = !object.ReferenceEquals(disconnectReason, Connection.DisposedException) ||
-                                     observer.EmitOnConnectionDispose;
-                Exception exception = emitException ? new DisconnectedException(disconnectReason) : null;
-                observer.Dispose(exception, removeObserver: false);
+                bool emitException = ReferenceEquals(disconnectReason, DBusConnection.DisposedException) ? observer.EmitOnConnectionDispose : observer.EmitOnConnectionFailed;
+                observer.Dispose(DisconnectedExceptionSingleton, emitException, removeObserver: false);
             }
             if (watcher.SubscribeTask is not null)
             {
@@ -622,7 +611,11 @@ class DBusConnection : IDisposable
             }
         }
         _watchers.Clear();
-        _nameOwners.Clear();
+        foreach (var senderName in _observedNames.Values)
+        {
+            senderName.OwnerChangedTcsSetDisconnected(disconnectReason);
+        }
+        _observedNames.Clear();
 
         if (monitor is not null)
         {
@@ -649,12 +642,13 @@ class DBusConnection : IDisposable
 
     private void CallMethod(MessageBuffer message, MessageHandler handler)
     {
+        Exception exception = null;
         bool messageSent = false;
         try
         {
             lock (_gate)
             {
-                if (_state != ConnectionState.Connected)
+                if (_state != DBusConnectionState.Connected)
                 {
                     throw new DisconnectedException(DisconnectReason);
                 }
@@ -662,13 +656,25 @@ class DBusConnection : IDisposable
                 {
                     throw new InvalidOperationException("Cannot send messages on monitor connection.");
                 }
-                if ((message.MessageFlags & MessageFlags.NoReplyExpected) == 0)
+                if (message.DestinationOwnerIdentifier is not null && !MatchesCurrentOwner(message.DestinationOwnerIdentifier))
+                {
+                    exception = new DBusOwnerChangedException();
+                }
+                if (exception is null && (message.MessageFlags & MessageFlags.NoReplyExpected) == 0)
                 {
                     _pendingCalls.Add(message.Serial, handler);
                 }
             }
 
-            messageSent = _messageStream.TrySendMessage(message);
+
+            if (exception is null)
+            {
+                messageSent = _messageStream.TrySendMessage(message);
+            }
+            else
+            {
+                handler.Invoke(exception, null);
+            }
         }
         finally
         {
@@ -771,7 +777,7 @@ class DBusConnection : IDisposable
 
         lock (_gate)
         {
-            if (_state != ConnectionState.Connected)
+            if (_state != DBusConnectionState.Connected)
             {
                 throw new DisconnectedException(DisconnectReason);
             }
@@ -786,6 +792,10 @@ class DBusConnection : IDisposable
             if (_pendingCalls.Count != 0)
             {
                 throw new InvalidOperationException("The connection has pending method calls.");
+            }
+            if (_serviceNameRegistrations?.Count > 0)
+            {
+                throw new InvalidOperationException("The connection has service name registrations.");
             }
 
             HashSet<string> ruleStrings = null;
@@ -825,8 +835,8 @@ class DBusConnection : IDisposable
         {
             using var writer = GetMessageWriter();
             writer.WriteMethodCallHeader(
-                destination: Connection.DBusServiceName,
-                path: Connection.DBusObjectPath,
+                destination: DBusConnection.DBusServiceName,
+                path: DBusConnection.DBusObjectPath,
                 @interface: "org.freedesktop.DBus.Monitoring",
                 signature: "asu",
                 member: "BecomeMonitor");
@@ -836,35 +846,18 @@ class DBusConnection : IDisposable
         }
     }
 
-    public async ValueTask<IDisposable> AddMatchAsync<T>(SynchronizationContext synchronizationContext, MatchRule rule, MessageValueReader<T> valueReader, Action<Exception, T, object, object> valueHandler, object readerState, object handlerState, ObserverFlags flags)
+    public async ValueTask<IDisposable> AddMatchAsync<T>(SynchronizationContext synchronizationContext, MatchRule rule, MessageValueReader<T> valueReader, Func<Observer, Exception, T, ValueTask> valueHandler, object readerState, object state2, object state3, ObserverFlags flags)
     {
-        MessageHandlerDelegate4 fn = (Exception exception, Message message, object reader, object handler, object rs, object hs) =>
+        if (BusName.IsOwnerIdentifier(rule.Sender.AsSpan()))
         {
-            try
-            {
-                var valueHandlerState = (Action<Exception, T, object, object>)handler;
-                if (exception is not null)
-                {
-                    valueHandlerState(exception, default(T), rs, hs);
-                    return;
-                }
-                Debug.Assert(message is not null);
-                var valueReaderState = (MessageValueReader<T>)reader;
-                T value = valueReaderState(message, rs);
-                valueHandlerState(null, value, rs, hs);
-            }
-            catch (Exception ex)
-            {
-                Disconnect(ex);
-            }
-        };
-
+            flags |= StopOnOwnerChanged;
+        }
         if (!RemoteIsBus)
         {
             flags |= ObserverFlags.NoSubscribe;
+            flags &= ~(ObserverFlags.EmitOnOwnerChanged | StopOnOwnerChanged);
         }
-
-        Observer observer = new Observer(synchronizationContext, new(fn, valueReader, valueHandler, readerState, handlerState), flags);
+        Observer observer = Observer.Create(synchronizationContext, valueReader, valueHandler, readerState, state2, state3, flags);
         await AddWatcherUserAsync(rule.Data, observer);
         return observer;
     }
@@ -878,14 +871,15 @@ class DBusConnection : IDisposable
         // The SenderName class tracks the resolving of that name or the current value when it is known.
         // It is stored in the _nameOwners dictionary which maps the name to the owner.
         // Items from that dictionary are removed when the associated AddMatch is removed (or when we fail to create one).
-        Watcher watcher;
+        Watcher watcher = null;
         string ruleString;
         MessageBuffer addMatchMessage = null;
-        bool subscribe;
+        bool subscribe = false;
         Task resolveUniqueNameTask = Task.CompletedTask;
+        bool emitOwnerChanged = false;
         lock (_gate)
         {
-            if (_state != ConnectionState.Connected)
+            if (_state != DBusConnectionState.Connected)
             {
                 throw new DisconnectedException(DisconnectReason);
             }
@@ -898,8 +892,7 @@ class DBusConnection : IDisposable
             // Throwing happens when we await after releasing the lock.
 
             ruleString = data.GetRuleString();
-
-            SenderName sender = null;
+            ObservedName sender = null;
             if (!_watchers.TryGetValue(ruleString, out watcher))
             {
                 Task<Watcher> watchNameOwnerTask = null;
@@ -908,27 +901,34 @@ class DBusConnection : IDisposable
                     byte[] senderBytes = Encoding.UTF8.GetBytes(data.Sender);
                     if (!RemoteIsBus)
                     {
-                        Debug.Assert(sender == null);
+                        // no sender filtering.
                     }
                     // Is this a bus name we should map to a unique name for filtering.
-                    else if (senderBytes.Length > 0 && senderBytes[0] != (byte)':' && data.Sender != Connection.DBusServiceName)
+                    else if (TryGetServiceNameForObserving(data.Sender, out string serviceName, out bool isOwnerIdentifier))
                     {
-                        watchNameOwnerTask = WatchNameOwnerAsync(this, data.Sender);
-                        if (!TryGetSenderName(senderBytes, out sender))
+                        Debug.Assert(observer is not null);
+                        if (isOwnerIdentifier)
                         {
-                            sender = new SenderName();
-                            resolveUniqueNameTask = ResolveUniqueNameAsync(this, sender, data.Sender);
-                            sender.SetTask(resolveUniqueNameTask);
-                            _nameOwners[senderBytes] = sender;
+                            byte[] serviceNameKey = Encoding.UTF8.GetBytes(serviceName);
+                            if (!TryGetObservedName(serviceNameKey, out ObservedName observedName))
+                            {
+                                throw new InvalidOperationException($"No NameOwnerWatcher found for '{serviceName}'.");
+                            }
+                            if (observedName.OwnerIdentifier != data.Sender)
+                            {
+                                emitOwnerChanged = true;
+                                goto exitLock;
+                            }
+                            sender = observedName;
                         }
-                        else
-                        {
-                            resolveUniqueNameTask = sender.ResolveUniqueName;
-                        }
+                        watchNameOwnerTask = WatchNameOwnerAsync(this, serviceName);
+                        sender ??= GetOrCreateObserverName(serviceName);
+                        resolveUniqueNameTask = sender.ResolveUniqueName;
                     }
                     else
                     {
-                        sender = new SenderName(senderBytes);
+                        sender = new ObservedName(serviceName: null);
+                        sender.SetName(uniqueName: senderBytes);
                     }
                 }
                 watcher = new Watcher(this, ruleString, data, sender, watchNameOwnerTask);
@@ -948,6 +948,10 @@ class DBusConnection : IDisposable
                 observer.Watcher = watcher;
                 watcher.Observers.Add(observer);
                 subscribe = observer.Subscribes;
+                if (observer.ObservesOwnerChanged && sender is not null)
+                {
+                    sender.AddOwnerChangedObserver(observer);
+                }
             }
             else
             {
@@ -978,11 +982,38 @@ class DBusConnection : IDisposable
                 _pendingCalls.Add(addMatchMessage.Serial, new(fn, watcher, subscribeTcs));
                 _messageStream.TrySendMessage(addMatchMessage);
             }
+            exitLock:;
+        }
+
+        if (emitOwnerChanged)
+        {
+            Debug.Assert(observer is not null);
+            observer.Dispose(OwnerChangedExceptionSingleton, emit: observer.EmitOnOwnerChanged, removeObserver: false);
+            return new ValueTask<Watcher>(result: null);
         }
 
         return AwaitMatchAsync(this, watcher, resolveUniqueNameTask, subscribe, observer);
 
-        static async ValueTask<Watcher> AwaitMatchAsync(DBusConnection connection, Watcher watcher, Task resolveUniqueNameTask, bool subscribe, Observer observer)
+        static bool TryGetServiceNameForObserving(string sender, [NotNullWhen(true)] out string serviceName, out bool isOwnerIdentifier)
+        {
+            if (isOwnerIdentifier = BusName.TrySplitOwnerIdentifier(sender.AsSpan(), out ReadOnlySpan<char> uniqueIdSpan, out ReadOnlySpan<char> serviceNameSpan))
+            {
+                serviceName = serviceNameSpan.ToString();
+                return true;
+            }
+            else if (sender.Length > 0 && sender[0] != (byte)':' && sender != DBusConnection.DBusServiceName)
+            {
+                serviceName = sender;
+                return true;
+            }
+            else
+            {
+                serviceName = null;
+                return false;
+            }
+        }
+
+        static async ValueTask<Watcher> AwaitMatchAsync(InnerConnection connection, Watcher watcher, Task resolveUniqueNameTask, bool subscribe, Observer observer)
         {
             try
             {
@@ -1002,13 +1033,13 @@ class DBusConnection : IDisposable
                     await watcher.SubscribeTask.ConfigureAwait(false);
                 }
             }
-            catch
+            catch (Exception ex)
             {
                 EnsureExceptionObserved(resolveUniqueNameTask);
 
                 if (observer is not null)
                 {
-                    bool disposedObserver = observer.Dispose(exception: null);
+                    bool disposedObserver = observer.Dispose(ex, emit: false);
                     // If something had already disposed the observer, we won't throw and just return it.
                     // The handler took care of the exception (if ObserverFlags registered for it).
                     if (disposedObserver)
@@ -1026,24 +1057,16 @@ class DBusConnection : IDisposable
             return watcher;
         }
 
-        static async Task ResolveUniqueNameAsync(DBusConnection connection, SenderName senderName, string name)
+        static Task<Watcher> WatchNameOwnerAsync(InnerConnection connection, string name)
         {
-            byte[] uniqueName = await connection.GetNameOwnerAsync(name).ConfigureAwait(false);
-            lock (connection._gate)
-            {
-                senderName.SetName(uniqueName);
-            }
-        }
-
-        static Task<Watcher> WatchNameOwnerAsync(DBusConnection connection, string name)
-        {
-            Debug.Assert(Monitor.IsEntered(connection._gate));
-            Debug.Assert(name != Connection.DBusServiceName);
+            Debug.Assert(connection._gate.IsHeldByCurrentThread);
+            Debug.Assert(name != DBusConnection.DBusServiceName);
             MatchRuleData data = new MatchRuleData
             {
                 MessageType = MessageType.Signal,
                 Interface = "org.freedesktop.DBus",
                 Member = "NameOwnerChanged",
+                Path = "/org/freedesktop/DBus",
                 Sender = "org.freedesktop.DBus",
                 Arg0 = name
             };
@@ -1067,47 +1090,201 @@ class DBusConnection : IDisposable
         }
     }
 
-    internal static readonly ObjectDisposedException ObserverDisposedException = new ObjectDisposedException(typeof(Observer).FullName);
-
-    sealed class Observer : IDisposable
+    internal static NotificationType DetermineNotificationType(Exception exception, InnerConnection connection)
     {
-        private readonly object _gate = new object();
+        if (exception is null)
+        {
+            return NotificationType.Value;
+        }
+        if (exception is ObserverDisposedException)
+        {
+            return NotificationType.ObserverDisposed;
+        }
+        if (exception is DBusOwnerChangedException)
+        {
+            return NotificationType.OwnerChanged;
+        }
+        if (exception is DBusConnectionClosedException closedException)
+        {
+            Exception innerException = closedException.InnerException;
+            if (ReferenceEquals(closedException, DisconnectedExceptionSingleton))
+            {
+                Debug.Assert(connection is not null, "DisconnectedExceptionSingleton requires a connection to distinguish closed vs failed.");
+                innerException = connection?.DisconnectReason;
+            }
+            if (ReferenceEquals(innerException, DBusConnection.DisposedException))
+            {
+                return NotificationType.ConnectionClosed;
+            }
+            return NotificationType.ConnectionFailed;
+        }
+        Debug.Assert(exception is DBusReadException);
+        return NotificationType.ReaderFailed;
+    }
+
+    internal sealed class Observer : IDisposable
+    {
+        private readonly Lock _gate = new();
         private readonly SynchronizationContext _synchronizationContext;
-        private readonly MessageHandler4 _messageHandler;
-        private readonly ObserverFlags _flags;
-        private bool _disposed;
+        private readonly Action<Observer, Message> _messageHandler;
+        private readonly SendOrPostCallback _scMessageCallback;
+        private ObserverFlags _flags;
+        private readonly object _readerState;
+        private readonly object _state2;
+        private readonly object _state3;
+        private Exception _disposeException;
+
+        internal bool IsDisposed => _disposeException is not null;
 
         public bool Subscribes => (_flags & ObserverFlags.NoSubscribe) == 0;
-        public bool EmitOnConnectionDispose => (_flags & ObserverFlags.EmitOnConnectionDispose) != 0;
+        public bool EmitOnConnectionDispose => (_flags & ObserverFlags.EmitOnConnectionClosed) != 0;
+        public bool EmitOnConnectionFailed => (_flags & ObserverFlags.EmitOnConnectionFailed) != 0;
         public bool EmitOnObserverDispose => (_flags & ObserverFlags.EmitOnObserverDispose) != 0;
-        public DBusConnection Connection => Watcher.Connection;
-
+        public bool EmitOnReaderFailed => (_flags & ObserverFlags.EmitOnReaderFailed) != 0;
+        public bool EmitOnOwnerChanged => (_flags & ObserverFlags.EmitOnOwnerChanged) != 0;
+        public bool StopOnOwnerChanged => (_flags & InnerConnection.StopOnOwnerChanged) != 0;
+        public bool ObservesOwnerChanged => (_flags & (ObserverFlags.EmitOnOwnerChanged | InnerConnection.StopOnOwnerChanged)) != 0;
+        public object ReaderState => _readerState;
+        public object State2 => _state2;
+        public object State3 => _state3;
+        public InnerConnection Connection => Watcher.DBusConnection;
         internal Watcher Watcher = null;
 
-        public Observer(SynchronizationContext synchronizationContext, in MessageHandler4 messageHandler, ObserverFlags flags)
+        public Exception Exception
+        {
+            get
+            {
+                // The getter lazily replaces singleton exceptions with proper instances.
+                if (ReferenceEquals(_disposeException, ObserverDisposedExceptionSingleton))
+                {
+                    _disposeException = new ObserverDisposedException();
+                }
+                else if (ReferenceEquals(_disposeException, OwnerChangedExceptionSingleton))
+                {
+                    _disposeException = new DBusOwnerChangedException();
+                }
+                else if (ReferenceEquals(_disposeException, DisconnectedExceptionSingleton))
+                {
+                    _disposeException = new DisconnectedException(Connection.DisconnectReason);
+                }
+                return _disposeException;
+            }
+        }
+
+        public NotificationType ErrorType => DetermineNotificationType(_disposeException, Connection);
+
+        private Observer(SynchronizationContext synchronizationContext, Action<Observer, Message> messageHandler, object state1, object state2, object state3, ObserverFlags flags)
         {
             _synchronizationContext = synchronizationContext;
             _messageHandler = messageHandler;
+            _readerState = state1;
+            _state2 = state2;
+            _state3 = state3;
             _flags = flags;
+            _scMessageCallback ??= EmitMessageOnSynchronizationContext;
+        }
+
+        internal static Observer Create<T>(SynchronizationContext synchronizationContext, MessageValueReader<T> valueReader, Func<Observer, Exception, T, ValueTask> valueHandler, object readerState, object state2, object state3, ObserverFlags flags)
+        {
+            Action<Observer, Message> handler = async (observer, message) =>
+            {
+                try
+                {
+                    bool emitCompletion;
+                    ValueTask vt;
+                    if (message is null)
+                    {
+                        bool isExecuting = (observer._flags & IsExecutingHandlerFlag) != 0;
+                        emitCompletion = !isExecuting;
+                        if (!emitCompletion)
+                        {
+                            // Since we're holding the lock, the exception was thrown due to the executing handler doing something.
+                            // Don't re-enter the handler, we'll call it once it finished executing.
+                            observer._flags |= DelayedCompletion;
+                            return;
+                        }
+                        vt = default;
+                    }
+                    else
+                    {
+                        Debug.Assert((observer._flags & IsExecutingHandlerFlag) == 0);
+
+                        // We support passing an exception from the read delegate to the handler using EmitOnReaderFailed.
+                        // The reader is typically source-generated.
+                        // It's not expected to throw unless the sender sends something that doesn't match the expected content.
+                        T value;
+                        try
+                        {
+                            try
+                            {
+                                value = valueReader(message, observer.ReaderState);
+                            }
+                            catch (Exception ex) when (observer.EmitOnReaderFailed)
+                            {
+                                // Wrap the exception to ensure we preserve the stack trace if the user throws it.
+                                observer.Dispose(new DBusReadException("The handler encountered an error while reading the message.", ex), emit: true, ignoreSynchronizationContext: true);
+                                return;
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            if (!observer.Connection.HandleException(ex, DBusConnection.ExceptionSource.SignalReader, closeConnection: true))
+                            {
+                                observer.Dispose(ex, emit: false);
+                            }
+                            return;
+                        }
+
+                        observer._flags |= IsExecutingHandlerFlag;
+                        try
+                        {
+                            vt = valueHandler(observer, null, value);
+                        }
+                        finally
+                        {
+                            observer._flags &= ~IsExecutingHandlerFlag;
+                        }
+
+                        emitCompletion = (observer._flags & DelayedCompletion) != 0;
+                    }
+                    if (emitCompletion)
+                    {
+                        await valueHandler(observer, observer._disposeException, default).ConfigureAwait(false);
+                    }
+                    await vt.ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    if (!observer.Connection.HandleException(ex, DBusConnection.ExceptionSource.SignalHandler, closeConnection: true))
+                    {
+                        observer.Dispose(ex, emit: false);
+                    }
+                }
+            };
+
+            return new Observer(synchronizationContext, handler, readerState, state2, state3, flags);
         }
 
         public void Dispose() =>
-            Dispose(EmitOnObserverDispose ? ObserverDisposedException : null);
+            Dispose(ObserverDisposedExceptionSingleton, EmitOnObserverDispose);
 
-        public bool Dispose(Exception exception, bool removeObserver = true)
+        public void StopByHandler() =>
+            Dispose(ObserverDisposedExceptionSingleton, emit: false);
+
+        public bool Dispose(Exception exception, bool emit, bool removeObserver = true, bool ignoreSynchronizationContext = false)
         {
             lock (_gate)
             {
-                if (_disposed)
+                if (IsDisposed)
                 {
                     return false;
                 }
-                _disposed = true;
+                _disposeException = exception;
             }
 
-            if (exception is not null)
+            if (emit)
             {
-                Emit(exception);
+                EmitCompletion(ignoreSynchronizationContext);
             }
 
             if (removeObserver)
@@ -1120,39 +1297,83 @@ class DBusConnection : IDisposable
 
         public void Emit(Message message)
         {
+            if (Subscribes && !Watcher.HasSubscribed)
+            {
+                return;
+            }
+
             if (_synchronizationContext is null)
             {
-                InvokeHandler(message);
+                lock (_gate)
+                {
+                    if (IsDisposed)
+                    {
+                        return;
+                    }
+
+                    _messageHandler(this, message);
+                }
             }
             else
             {
-                Connection.EmitOnSynchronizationContextHelper(this, _synchronizationContext, message);
+                if (IsDisposed)
+                {
+                    return;
+                }
+                message.IncrementRef();
+                _synchronizationContext.Post(_scMessageCallback, message);
             }
         }
 
-        private void Emit(Exception exception)
+        private void EmitMessageOnSynchronizationContext(object state)
         {
-            if (_synchronizationContext is null ||
+            var message = (Message)state;
+            SynchronizationContext previousContext = SynchronizationContext.Current;
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(_synchronizationContext);
+                lock (_gate)
+                {
+                    if (IsDisposed)
+                    {
+                        return;
+                    }
+                    _messageHandler(this, message);
+                }
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(previousContext);
+                message.DecrementRef();
+            }
+        }
+
+        private void EmitCompletion(bool ignoreSynchronizationContext = false)
+        {
+            Debug.Assert(_disposeException is not null);
+            if (ignoreSynchronizationContext ||
+                _synchronizationContext is null ||
                 SynchronizationContext.Current == _synchronizationContext)
             {
-                _messageHandler.Invoke(exception, null);
+                _messageHandler(this, null);
             }
             else
             {
-                _synchronizationContext.Send(
-                    delegate
-                    {
-                        SynchronizationContext previousContext = SynchronizationContext.Current;
-                        try
-                        {
-                            SynchronizationContext.SetSynchronizationContext(_synchronizationContext);
-                            _messageHandler.Invoke(exception, null);
-                        }
-                        finally
-                        {
-                            SynchronizationContext.SetSynchronizationContext(previousContext);
-                        }
-                    }, null);
+                _synchronizationContext.Post(EmitCompletionOnSynchronizationContext, null);
+            }
+        }
+
+        private void EmitCompletionOnSynchronizationContext(object state)
+        {
+            SynchronizationContext previousContext = SynchronizationContext.Current;
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(_synchronizationContext);
+                _messageHandler(this, null);
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(previousContext);
             }
         }
 
@@ -1165,26 +1386,36 @@ class DBusConnection : IDisposable
 
             lock (_gate)
             {
-                if (_disposed)
+                if (IsDisposed)
                 {
                     return;
                 }
 
-                _messageHandler.Invoke(null, message);
+                _messageHandler(this, message);
             }
         }
     }
 
-    private void Disconnect(Exception ex)
+    private void Disconnect(Exception ex, bool reportException = true)
     {
-        _parentConnection.Disconnect(ex, this);
+        _parentDBusConnection.Disconnect(ex, this, reportException);
+    }
+
+    internal bool HandleException(Exception exception, DBusConnection.ExceptionSource source, bool closeConnection)
+    {
+        if (_state == DBusConnectionState.Disconnected)
+        {
+            return true;
+        }
+
+        return _parentDBusConnection.HandleException(exception, source, closeConnection, trigger: this);
     }
 
     private void RemoveWatcherUser(Watcher watcher, Observer observer)
     {
         lock (_gate)
         {
-            if (_state == ConnectionState.Disconnected)
+            if (_state == DBusConnectionState.Disconnected)
             {
                 return;
             }
@@ -1194,6 +1425,10 @@ class DBusConnection : IDisposable
             if (observer is not null)
             {
                 watcher.Observers.Remove(observer);
+                if (observer.ObservesOwnerChanged)
+                {
+                    watcher.Sender?.RemoveOwnerChangedObserver(observer);
+                }
             }
             else
             {
@@ -1213,7 +1448,11 @@ class DBusConnection : IDisposable
 
                 if (watcher.IsNameOwnerWatcher)
                 {
-                    _nameOwners.Remove(watcher.Arg0, out SenderName sender);
+                    _observedNames.Remove(watcher.Arg0, out ObservedName sender);
+                    if (sender?.OwnerIdentifier is not null)
+                    {
+                        _currentOwnerIdentifiers.Remove(sender.OwnerIdentifier);
+                    }
                 }
             }
 
@@ -1228,7 +1467,7 @@ class DBusConnection : IDisposable
                     watcher.AddMatchAsyncOwnerTask.ContinueWith(static (t, o) =>
                     {
                         Watcher nameOwnerWatcher = t.Result;
-                        DBusConnection connection = nameOwnerWatcher.Connection;
+                        InnerConnection connection = nameOwnerWatcher.DBusConnection;
                         connection.RemoveWatcherUser(nameOwnerWatcher, observer: null /* we are a non-observing user to the owner */);
                     }, null, TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously);
                 }
@@ -1253,10 +1492,60 @@ class DBusConnection : IDisposable
         }
     }
 
-    sealed class Watcher
+    internal async Task<NameOwnerWatcher> CreateNameOwnerWatcherAsync(string serviceName)
+    {
+        if (!RemoteIsBus)
+        {
+            throw new InvalidOperationException("Can not watch names when there is no bus.");
+        }
+
+        if (serviceName == DBusConnection.DBusServiceName)
+        {
+            throw new InvalidOperationException($"'{DBusConnection.DBusServiceName}' can not change owners.");
+        }
+
+        MatchRuleData data = new MatchRuleData
+        {
+            MessageType = MessageType.Signal,
+            Interface = "org.freedesktop.DBus",
+            Member = "NameOwnerChanged",
+            Sender = "org.freedesktop.DBus",
+            Path = "/org/freedesktop/DBus",
+            Arg0 = serviceName
+        };
+
+        ValueTask<Watcher> watcherTask;
+        Task resolveNameTask;
+        ObservedName observedName;
+        lock (_gate)
+        {
+            watcherTask = AddWatcherUserAsync(data, observer: null);
+            observedName = GetOrCreateObserverName(serviceName);
+            resolveNameTask = observedName.ResolveUniqueName;
+        }
+
+        NameOwnerWatcher nameOwnerWatcher = null;
+        try
+        {
+            Watcher watcher = (await watcherTask.ConfigureAwait(false));
+            nameOwnerWatcher = new NameOwnerWatcher(watcher, observedName);
+            await resolveNameTask.ConfigureAwait(false);
+        }
+        catch
+        {
+            EnsureExceptionObserved(resolveNameTask);
+            nameOwnerWatcher?.Dispose(); // calls RemoveNameOwnerWatcherUser()
+
+            throw;
+        }
+
+        return nameOwnerWatcher;
+    }
+
+    internal sealed class Watcher
     {
         private readonly MessageType? _type;
-        private readonly SenderName _sender;
+        private readonly ObservedName _sender;
         private readonly byte[] _interface;
         private readonly byte[] _member;
         private readonly byte[] _path;
@@ -1275,17 +1564,17 @@ class DBusConnection : IDisposable
 
         public bool HasSubscribed { get; set; }
 
-        public DBusConnection Connection { get; }
+        public InnerConnection DBusConnection { get; }
 
         public byte[] Arg0 => _arg0;
 
         public bool IsNameOwnerWatcher
             => _arg0 is not null &&
                _type == MessageType.Signal &&
+               _path is not null && _path.AsSpan().SequenceEqual("/org/freedesktop/DBus"u8) &&
                _interface is not null && _interface.AsSpan().SequenceEqual("org.freedesktop.DBus"u8) &&
                _member is not null && _member.AsSpan().SequenceEqual("NameOwnerChanged"u8) &&
-               _sender is not null && _sender.Name.SequenceEqual("org.freedesktop.DBus"u8) &&
-               _path is null &&
+               _sender is not null && _sender.UniqueName.SequenceEqual("org.freedesktop.DBus"u8) &&
                _pathNamespace is null &&
                _destination is null &&
                _arg0Path is null &&
@@ -1293,15 +1582,15 @@ class DBusConnection : IDisposable
 
         public string RuleString => _rule;
 
-        public SenderName Sender => _sender;
+        public ObservedName Sender => _sender;
 
         // This is the AddMatchAsync call to watch for D-Bus name owner changes for the sender of this rule (so we can map it to the unique name for matching).
         // It is not null when this Watcher watches a D-Bus registered bus name
         public Task<Watcher> AddMatchAsyncOwnerTask { get; private set; } // AddMatchAsync call for watching the owner changes.
 
-        public Watcher(DBusConnection connection, string rule, in MatchRuleData data, SenderName sender, Task<Watcher> watchNameOwnerTask)
+        public Watcher(InnerConnection connection, string rule, in MatchRuleData data, ObservedName sender, Task<Watcher> watchNameOwnerTask)
         {
-            Connection = connection;
+            DBusConnection = connection;
             _rule = rule;
             _type = data.MessageType;
             _sender = sender;
@@ -1371,6 +1660,7 @@ class DBusConnection : IDisposable
             }
         }
 
+
         public override string ToString() => _rule;
 
         internal bool Observes(Message message)
@@ -1414,7 +1704,7 @@ class DBusConnection : IDisposable
                     return false;
                 }
 
-                DBusType arg0Type = (DBusType)message.Signature![0];
+                DBusType arg0Type = (DBusType)message.Signature[0];
 
                 if (arg0Type != DBusType.String &&
                     arg0Type != DBusType.ObjectPath)
@@ -1445,7 +1735,7 @@ class DBusConnection : IDisposable
                 }
             }
 
-            if (_sender is not null && !IsEqual(_sender.Name, message.Sender))
+            if (_sender is not null && !IsEqual(_sender.UniqueName, message.Sender))
             {
                 return false;
             }
@@ -1499,33 +1789,143 @@ class DBusConnection : IDisposable
         {
             _nonObserverSubscribers++;
         }
-    }
 
-    private bool TryGetSenderName(ReadOnlySpan<byte> name, [NotNullWhen(true)]out SenderName senderName)
-    {
-        Debug.Assert(Monitor.IsEntered(_gate));
-        var lookup = _nameOwners.GetAlternateLookup<ReadOnlySpan<byte>>();
-        if (lookup.TryGetValue(name, out var entry))
+        internal async Task<string> WaitForOwnerAsync(ObservedName observedName, CancellationToken cancellationToken)
         {
-            senderName = entry;
-            return true;
-        }
-        senderName = null;
-        return false;
-    }
+            Debug.Assert(IsNameOwnerWatcher);
+            Debug.Assert(observedName.ServiceName == Encoding.UTF8.GetString(Arg0));
+            InnerConnection connection = DBusConnection;
 
-    private ReadOnlySpan<byte> MapNameToCurrentOwner(ReadOnlySpan<byte> name)
-    {
-        Debug.Assert(Monitor.IsEntered(_gate));
-        var lookup = _nameOwners.GetAlternateLookup<ReadOnlySpan<byte>>();
-        if (lookup.TryGetValue(name, out var entry))
+            while (true)
+            {
+                Task<string> task;
+                lock (connection._gate)
+                {
+                    if (connection._state == DBusConnectionState.Disconnected)
+                    {
+                        throw new DisconnectedException(connection.DisconnectReason);
+                    }
+
+                    string owner = observedName.OwnerIdentifier;
+                    if (owner is not null)
+                    {
+                        return owner;
+                    }
+
+                    task = observedName.GetOrCreateOwnerChangedTcs().Task;
+                }
+
+                string newOwner = await task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                if (newOwner is not null)
+                {
+                    return newOwner;
+                }
+            }
+        }
+
+        internal string GetCurrentOwner(ObservedName observedName)
         {
-            return entry.Name;
+            Debug.Assert(IsNameOwnerWatcher);
+            Debug.Assert(observedName.ServiceName == Encoding.UTF8.GetString(Arg0));
+            InnerConnection connection = DBusConnection;
+
+            lock (connection._gate)
+            {
+                if (connection._state == DBusConnectionState.Disconnected)
+                {
+                    return null;
+                }
+
+                return observedName.OwnerIdentifier;
+            }
         }
-        return name;
+
+        internal CancellationToken GetOwnerChangedCancellationToken(ObservedName observedName, string currentOwner)
+        {
+            Debug.Assert(IsNameOwnerWatcher);
+            Debug.Assert(observedName.ServiceName == Encoding.UTF8.GetString(Arg0));
+            InnerConnection connection = DBusConnection;
+
+            lock (connection._gate)
+            {
+                if (connection._state == DBusConnectionState.Disconnected)
+                {
+                    return new CancellationToken(true);
+                }
+
+                string owner = observedName.OwnerIdentifier;
+                if (owner != currentOwner)
+                {
+                    return new CancellationToken(true);
+                }
+
+                var cts = new CancellationTokenSource();
+                CancellationToken token = cts.Token;
+                Task<string> task = observedName.GetOrCreateOwnerChangedTcs().Task;
+                task.ContinueWith(static (_, state) => { var cts = (CancellationTokenSource)state; cts.Cancel(); cts.Dispose(); }, cts, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                return token;
+            }
+        }
+
+        internal void RemoveNameOwnerWatcherUser()
+        {
+            Debug.Assert(IsNameOwnerWatcher);
+            DBusConnection.RemoveWatcherUser(this, observer: null);
+        }
     }
 
-    public MessageWriter GetMessageWriter() => _parentConnection.GetMessageWriter();
+    private ObservedName GetOrCreateObserverName(string serviceName)
+    {
+        Debug.Assert(_gate.IsHeldByCurrentThread);
+        byte[] key = Encoding.UTF8.GetBytes(serviceName);
+        if (TryGetObservedName(key, out ObservedName observedName))
+        {
+            return observedName;
+        }
+        observedName = new ObservedName(serviceName);
+        observedName.SetTask(ResolveUniqueNameAsync());
+        _observedNames[key] = observedName;
+        return observedName;
+
+        async Task ResolveUniqueNameAsync()
+        {
+            byte[] uniqueName = await GetNameOwnerAsync(serviceName).ConfigureAwait(false);
+            lock (_gate)
+            {
+                var ownerChange = observedName.SetName(uniqueName);
+                UpdateOwner(ownerChange);
+            }
+        }
+    }
+
+    private void UpdateOwner((string oldOwnerIdentifier, string newOwnerIdentifier) ownerChange)
+    {
+        Debug.Assert(_gate.IsHeldByCurrentThread);
+        if (ownerChange.oldOwnerIdentifier is not null)
+        {
+            _currentOwnerIdentifiers.Remove(ownerChange.oldOwnerIdentifier);
+        }
+        if (ownerChange.newOwnerIdentifier is not null)
+        {
+            _currentOwnerIdentifiers.Add(ownerChange.newOwnerIdentifier);
+        }
+    }
+
+    private bool MatchesCurrentOwner(string ownerIdentifier)
+    {
+        Debug.Assert(_gate.IsHeldByCurrentThread);
+        Debug.Assert(BusName.IsOwnerIdentifier(ownerIdentifier.AsSpan()));
+        return _currentOwnerIdentifiers.Contains(ownerIdentifier);
+    }
+
+    private bool TryGetObservedName(ReadOnlySpan<byte> serviceName, [NotNullWhen(true)]out ObservedName observedName)
+    {
+        Debug.Assert(_gate.IsHeldByCurrentThread);
+        var lookup = _observedNames.GetAlternateLookup<ReadOnlySpan<byte>>();
+        return lookup.TryGetValue(serviceName, out observedName);
+    }
+
+    public MessageWriter GetMessageWriter() => _parentDBusConnection.GetMessageWriter();
 
     public void SendMessage(MessageBuffer message)
     {
@@ -1541,7 +1941,7 @@ class DBusConnection : IDisposable
         {
             if (_disconnectedTcs is null)
             {
-                if (_state == ConnectionState.Disconnected)
+                if (_state == DBusConnectionState.Disconnected)
                 {
                     return Task.FromResult(GetWaitForDisconnectException());
                 }
@@ -1557,7 +1957,7 @@ class DBusConnection : IDisposable
     private Exception GetWaitForDisconnectException()
         => _disconnectReason is ObjectDisposedException ? null : _disconnectReason;
 
-    private void HandleDBusInterfaceSignal(Message message)
+    private List<Observer> HandleDBusInterfaceSignal(Message message)
     {
         Debug.Assert(message.MessageType == MessageType.Signal);
         Debug.Assert(message.Interface.SequenceEqual("org.freedesktop.DBus"u8));
@@ -1568,20 +1968,142 @@ class DBusConnection : IDisposable
             var reader = message.GetBodyReader();
             ReadOnlySpan<byte> name = reader.ReadStringAsSpan();
 
-            if (TryGetSenderName(name, out var senderName))
+            List<Observer> ownerChangedObservers = null;
+            if (TryGetObservedName(name, out var senderName))
             {
                 _ = reader.ReadStringAsSpan(); // old name
                 byte[] newOwner = reader.ReadStringAsSpan().ToArray();
-                senderName.SetName(newOwner);
+                var ownerChange = senderName.SetName(newOwner);
+                UpdateOwner(ownerChange);
+
+                ownerChangedObservers = senderName.TakeOwnerChangedObservers();
             }
-            return;
+            return ownerChangedObservers;
         }
 
         bool acquiredNotLost = message.Member.SequenceEqual("NameAcquired"u8);
+        string serviceName = null;
 
         if (acquiredNotLost || message.Member.SequenceEqual("NameLost"u8))
         {
-            // No-op: we don't have service name registrations in this version.
+            var reader = message.GetBodyReader();
+            serviceName = reader.ReadString();
+            ServiceNameRegistration registration = null;
+            lock (_gate)
+            {
+                _serviceNameRegistrations?.TryGetValue(serviceName, out registration);
+            }
+            if (registration is not null)
+            {
+                Action<string, object> action = acquiredNotLost ? registration.OnAcquired : registration.OnLost;
+                if (action is not null)
+                {
+                    if (registration.SynchronizationContext is null)
+                    {
+                        action(serviceName, registration.ActionState);
+                    }
+                    else
+                    {
+                        registration.SynchronizationContext.Post(
+                            delegate
+                            {
+                                SynchronizationContext previousContext = SynchronizationContext.Current;
+                                try
+                                {
+                                    SynchronizationContext.SetSynchronizationContext(registration.SynchronizationContext);
+                                    action(serviceName, registration.ActionState);
+                                }
+                                finally
+                                {
+                                    SynchronizationContext.SetSynchronizationContext(previousContext);
+                                }
+                            }, null);
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    internal async Task<RequestNameReply> RequestNameAsync(string serviceName, RequestNameOptions flags, Action<string, object> onAcquired, Action<string, object> onLost, object actionState, bool emitOnCapturedContext)
+    {
+        Task<uint> reply;
+        lock (_gate)
+        {
+            _serviceNameRegistrations ??= new();
+
+            bool hasAction = onAcquired is not null || onLost is not null;
+            ServiceNameRegistration registration = hasAction
+                ? new ServiceNameRegistration
+                {
+                    OnAcquired = onAcquired,
+                    OnLost = onLost,
+                    ActionState = actionState,
+                    SynchronizationContext = emitOnCapturedContext ? SynchronizationContext.Current : null
+                }
+                : null;
+            if (!_serviceNameRegistrations.TryAdd(serviceName, registration))
+            {
+                throw new InvalidOperationException("The name is already registered");
+            }
+            reply = CallMethodAsync(CreateRequestNameMessage(serviceName, (uint)flags), (Message m, object s) => m.GetBodyReader().ReadUInt32());
+        }
+
+        try
+        {
+            return (RequestNameReply)await reply.ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_gate)
+            {
+                _serviceNameRegistrations.Remove(serviceName);
+            }
+
+            throw;
+        }
+
+        MessageBuffer CreateRequestNameMessage(string name, uint requestFlags)
+        {
+            var writer = _parentDBusConnection.GetMessageWriter();
+            writer.WriteMethodCallHeader(
+                destination: "org.freedesktop.DBus",
+                path: "/org/freedesktop/DBus",
+                @interface: "org.freedesktop.DBus",
+                signature: "su",
+                member: "RequestName");
+            writer.WriteString(name);
+            writer.WriteUInt32(requestFlags);
+            return writer.CreateMessage();
+        }
+    }
+
+    internal async Task<ReleaseNameReply> ReleaseNameAsync(string serviceName)
+    {
+        var reply = (ReleaseNameReply)await CallMethodAsync(CreateReleaseNameMessage(serviceName), (Message m, object s) => m.GetBodyReader().ReadUInt32()).ConfigureAwait(false);
+
+        if (reply == ReleaseNameReply.ReplyReleased)
+        {
+            lock (_gate)
+            {
+                _serviceNameRegistrations?.Remove(serviceName);
+            }
+        }
+
+        return reply;
+
+        MessageBuffer CreateReleaseNameMessage(string name)
+        {
+            var writer = _parentDBusConnection.GetMessageWriter();
+            writer.WriteMethodCallHeader(
+                destination: "org.freedesktop.DBus",
+                path: "/org/freedesktop/DBus",
+                @interface: "org.freedesktop.DBus",
+                signature: "s",
+                member: "ReleaseName");
+            writer.WriteString(name);
+            return writer.CreateMessage();
         }
     }
 
@@ -1649,22 +2171,12 @@ class DBusConnection : IDisposable
         }
     }
 
-    private void SendErrorReplyMessage(Message methodCall, string errorName, string errorMsg)
+    internal sealed class ServiceNameRegistration
     {
-        SendMessage(CreateErrorMessage(methodCall, errorName, errorMsg));
-
-        MessageBuffer CreateErrorMessage(Message methodCall, string errorName, string errorMsg)
-        {
-            using var writer = GetMessageWriter();
-
-            writer.WriteError(
-                replySerial: methodCall.Serial,
-                destination: methodCall.Sender,
-                errorName: errorName,
-                errorMsg: errorMsg);
-
-            return writer.CreateMessage();
-        }
+        public Action<string, object> OnAcquired;
+        public Action<string, object> OnLost;
+        public object ActionState;
+        public SynchronizationContext SynchronizationContext;
     }
 
     private sealed class ByteArrayComparer : IEqualityComparer<byte[]>

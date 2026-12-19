@@ -1,4 +1,3 @@
-using System.Net.Sockets;
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
@@ -7,6 +6,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -15,6 +15,7 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
 using SizeT = System.UIntPtr;
 using SSizeT = System.IntPtr;
 

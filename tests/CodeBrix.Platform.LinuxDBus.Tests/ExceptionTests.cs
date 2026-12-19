@@ -1,23 +1,11 @@
 using System;
 using System.Threading.Tasks;
 using Xunit;
-using System.Buffers;
-using System.Buffers.Binary;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
-using System.IO;
-using System.Linq;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Threading;
-using Nerdbank.Streams;
 
-#pragma warning disable CS0618 // Using obsolete members
-
-namespace CodeBrix.Platform.LinuxDBus.Tests //was previously: CodeBrix.Platform.LinuxDBus.Tests
+namespace CodeBrix.Platform.LinuxDBus.Tests //was previously: Tmds.DBus.Protocol.Tests
 {
+#pragma warning disable CS0618 // these tests exercise the [Obsolete] legacy API on purpose
+
     public class ExceptionTests
     {
         [Fact]
@@ -33,13 +21,13 @@ namespace CodeBrix.Platform.LinuxDBus.Tests //was previously: CodeBrix.Platform.
                 new MatchRule(), (Message message, object state) => "", (Exception ex, string s, object s1, object s2) =>
                 {
                     tcs.SetResult(ex);
-                });
+                }, ObserverFlags.EmitOnObserverDispose);
 
             disposable.Dispose();
 
             Exception ex = await tcs.Task;
-            Assert.True(ActionException.IsObserverDisposed(ex));
-            Assert.True(ActionException.IsDisposed(ex));
+            Assert.True(ObserverHandler.IsObserverDisposed(ex));
+            Assert.True(ObserverHandler.IsDisposed(ex));
         }
 
         [Fact]
@@ -55,13 +43,13 @@ namespace CodeBrix.Platform.LinuxDBus.Tests //was previously: CodeBrix.Platform.
                 new MatchRule(), (Message message, object state) => "", (Exception ex, string s, object s1, object s2) =>
                 {
                     tcs.SetResult(ex);
-                });
+                }, ObserverFlags.EmitOnConnectionDispose);
 
             conn1.Dispose();
 
             Exception ex = await tcs.Task;
-            Assert.True(ActionException.IsConnectionDisposed(ex));
-            Assert.True(ActionException.IsDisposed(ex));
+            Assert.True(ObserverHandler.IsConnectionDisposed(ex));
+            Assert.True(ObserverHandler.IsDisposed(ex));
         }
 
         [Theory]

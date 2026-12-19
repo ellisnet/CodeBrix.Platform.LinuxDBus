@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using Nerdbank.Streams;
 
 namespace CodeBrix.Platform.LinuxDBus; //was previously: Tmds.DBus.Protocol;
+
 struct MatchRuleData
 {
     public MessageType? MessageType { get; set; }
@@ -44,10 +45,10 @@ struct MatchRuleData
         {
             string typeMatch = MessageType switch
             {
-                global::CodeBrix.Platform.LinuxDBus.MessageType.MethodCall => "type=method_call",
-                global::CodeBrix.Platform.LinuxDBus.MessageType.MethodReturn => "type=method_return",
-                global::CodeBrix.Platform.LinuxDBus.MessageType.Error => "type=error",
-                global::CodeBrix.Platform.LinuxDBus.MessageType.Signal => "type=signal",
+                LinuxDBus.MessageType.MethodCall => "type=method_call",
+                LinuxDBus.MessageType.MethodReturn => "type=method_return",
+                LinuxDBus.MessageType.Error => "type=error",
+                LinuxDBus.MessageType.Signal => "type=signal",
                 _ => null
             };
 
@@ -57,7 +58,12 @@ struct MatchRuleData
             }
         }
 
-        Append(sb, "sender", Sender);
+        string sender = Sender;
+        if (BusName.TrySplitOwnerIdentifier(sender.AsSpan(), out _, out ReadOnlySpan<char> serviceName))
+        {
+            sender = serviceName.ToString();
+        }
+        Append(sb, "sender", sender);
         Append(sb, "interface", Interface);
         Append(sb, "member", Member);
         Append(sb, "path", Path);
@@ -113,34 +119,58 @@ struct MatchRuleData
     }
 }
 
-/// <summary>Match Rule.</summary>
+/// <summary>
+/// Represents a D-Bus match rule for filtering messages.
+/// </summary>
 public sealed class MatchRule
 {
     private MatchRuleData _data;
 
     internal MatchRuleData Data => _data;
 
-    /// <summary>Type.</summary>
+    /// <summary>
+    /// Gets or sets the message type to match.
+    /// </summary>
     public MessageType? Type { get => _data.MessageType; set => _data.MessageType = value; }
-    /// <summary>Sender.</summary>
+    /// <summary>
+    /// Gets or sets the sender name to match.
+    /// </summary>
     public string Sender { get => _data.Sender; set => _data.Sender = value; }
-    /// <summary>Interface.</summary>
+    /// <summary>
+    /// Gets or sets the interface name to match.
+    /// </summary>
     public string Interface { get => _data.Interface; set => _data.Interface = value; }
-    /// <summary>Member.</summary>
+    /// <summary>
+    /// Gets or sets the member (method or signal) name to match.
+    /// </summary>
     public string Member { get => _data.Member; set => _data.Member = value; }
-    /// <summary>Path.</summary>
+    /// <summary>
+    /// Gets or sets the object path to match.
+    /// </summary>
     public string Path { get => _data.Path; set => _data.Path = value; }
-    /// <summary>Path Namespace.</summary>
+    /// <summary>
+    /// Gets or sets the object path namespace to match.
+    /// </summary>
     public string PathNamespace { get => _data.PathNamespace; set => _data.PathNamespace = value; }
-    /// <summary>Destination.</summary>
+    /// <summary>
+    /// Gets or sets the destination name to match.
+    /// </summary>
     public string Destination { get => _data.Destination; set => _data.Destination = value; }
-    /// <summary>Arg0.</summary>
+    /// <summary>
+    /// Gets or sets the first argument to match as a string.
+    /// </summary>
     public string Arg0 { get => _data.Arg0; set => _data.Arg0 = value; }
-    /// <summary>Arg0 Path.</summary>
+    /// <summary>
+    /// Gets or sets the first argument to match as an object path.
+    /// </summary>
     public string Arg0Path { get => _data.Arg0Path; set => _data.Arg0Path = value; }
-    /// <summary>Arg0 Namespace.</summary>
+    /// <summary>
+    /// Gets or sets the first argument to match as a path namespace.
+    /// </summary>
     public string Arg0Namespace { get => _data.Arg0Namespace; set => _data.Arg0Namespace = value; }
 
-    /// <summary>To String.</summary>
+    /// <summary>
+    /// Returns the string representation of the match rule.
+    /// </summary>
     public override string ToString() => _data.GetRuleString();
 }
