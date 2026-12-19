@@ -15,7 +15,7 @@ namespace CodeBrix.Platform.LinuxDBus.Tests //was previously: Tmds.DBus.Protocol
         // with handles, together with the handles of the second message.
         [InlineData(0)]
         [InlineData(64 * 1024)] // The second message spans several reads; its handles arrive with its first bytes.
-        [Theory]
+        [Theory(Skip = "Requires Linux (libc native library for Unix file descriptor handling).", SkipUnless = nameof(PlatformGate.IsLinux), SkipType = typeof(PlatformGate))]
         public async Task HandlesAreNotDiscardedByPrecedingMessageInSameRead(int arrayLength)
         {
             using var pair = await StreamPair.CreateAsync();
@@ -34,7 +34,7 @@ namespace CodeBrix.Platform.LinuxDBus.Tests //was previously: Tmds.DBus.Protocol
             Assert.True(b.HandleIsValid);
         }
 
-        [Fact]
+        [Fact(Skip = "Requires Linux (libc native library for Unix file descriptor handling).", SkipUnless = nameof(PlatformGate.IsLinux), SkipType = typeof(PlatformGate))]
         public async Task MoreHandlesThanUnixFdsCloseTheConnection()
         {
             using var pair = await StreamPair.CreateAsync();
